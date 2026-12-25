@@ -1,48 +1,43 @@
-# NEXORA
+# NEXORA — Android browser controller + Google Apps Script relay
 
-An experimental Android browser agent that uses the user's installed ChatGPT app as its reasoning interface. NEXORA reads browser accessibility text, sends it to ChatGPT through the ChatGPT app UI, reads a structured action plan, and performs basic browser actions through Android Accessibility.
+NEXORA is an Android Accessibility-based browser controller with a Google Apps Script cloud command queue.
 
-## Architecture
+## Components
+- cloud/Code.gs: authenticated polling API, one-at-a-time command queue, browser state and result storage.
+- cloud/Dashboard.html: authenticated operator console.
+- Android: command-line executor and two-second cloud polling client.
+- Commands: open_url, click_text, type_text, scroll, back, inspect.
 
-- Reasoning: the user's existing, signed-in ChatGPT Android app (com.openai.chatgpt).
-- Browser control: Android Accessibility Service; Chrome and Samsung Internet are supported targets.
-- Bridge: UI automation between NEXORA and ChatGPT. No OpenAI API key, API billing, Ollama server, or paid hosting is used.
-- Execution: opening URLs, clicking visible text, entering text, scrolling, and Back.
-- Loop: up to 8 reasoning turns per task, with at most 5 browser actions per turn.
+This is the phone execution and cloud relay layer. It does NOT yet give this ChatGPT conversation a direct callable connection to Apps Script. The dashboard is a manual operator surface; direct ChatGPT integration is a separate engineering task.
 
-This is a UI automation workaround, not an official ChatGPT API or a direct connection to the current ChatGPT conversation. It uses the ChatGPT app's own interface. ChatGPT account access, plan limits, network access, and app UI availability still apply.
+## Deploy Apps Script
+1. Open https://script.google.com/ and create a project called NEXORA Cloud Relay.
+2. Replace Code.gs with cloud/Code.gs.
+3. Add an HTML file named Dashboard and paste cloud/Dashboard.html.
+4. In Project Settings → Script Properties, add NEXORA_TOKEN with a long random secret (32+ characters). Never commit or share it.
+5. Deploy → New deployment → Web app. Execute as Me; access Anyone.
+6. Copy the deployed Web App URL ending in /exec.
 
-## Build an APK
+The API checks the secret token. The dashboard also requires it. Rotate the token if exposed.
 
-The GitHub Actions workflow named Android Debug APK builds the app on every push and can also be started manually. Download app-debug.apk from the workflow run's Artifacts section.
+## Pair Android
+1. Install NEXORA APK.
+2. Enter Apps Script /exec URL and matching token.
+3. Save connection, enable NEXORA Accessibility.
+4. Open Chrome on a non-sensitive test page.
+5. Tap Test cloud connection (or use the live listener after setup).
 
-## Install and configure
+## Operator console
+Open the deployment URL with ?view=dashboard appended. Enter the same token, start the Android live listener, then queue an inspect command or open_url https://example.com. Wait for command status to become complete.
 
-1. Install the APK on the Android phone.
-2. Install and sign in to the official ChatGPT Android app.
-3. Open NEXORA and enable its Accessibility Service in Android Settings.
-4. Open Chrome and navigate to the page you want to operate.
-5. Return to NEXORA, enter a clear task, and tap Start automatic ChatGPT task.
-6. Keep the phone unlocked and do not manually switch apps while the agent is running.
+## CLI
+- open https://example.com
+- click Login
+- type hello
+- scroll down
+- back
+- inspect
 
-## Important limitations
-
-- ChatGPT's UI can change. If its composer, Send control, or response text is not exposed through Accessibility, the automation will stop.
-- The agent reads accessibility text, not screenshots or visual coordinates. Some websites expose incomplete accessibility trees.
-- Android may restrict app switching or background execution. Keep the screen on and the device unlocked.
-- The ChatGPT app must be installed and signed in. The bridge does not attach to or continue the current ChatGPT conversation; it submits the task and page context through the app UI.
-- This is experimental and has not been validated across all ChatGPT app versions or websites.
-
-## Safety and privacy
-
-NEXORA sends the current browser's readable page text and your task to the ChatGPT app. That text may include private information. Do not run it on pages showing passwords, OTPs, banking data, private messages, or other sensitive content.
-
-The agent is instructed and locally guarded not to click final Publish, Post, Send, Submit, Delete, Pay, Purchase, Confirm, or Place order controls. It can prepare content but leaves irreversible final actions to you. Review the page before and after each run. Accessibility access is powerful; disable it when not using NEXORA.
-
-## Development
-
-- Android Gradle project
-- Kotlin
-- Android Gradle Plugin 8.7.3
-- Kotlin 2.0.21
-- JDK 17
+## Safety and limitations
+The app blocks common final-action labels (Publish, Post, Send, Submit, Delete, Pay, Purchase, Confirm, Place order, Transfer, Share). This text-based guard is not comprehensive. Never use it with passwords, OTPs, banking information, private messages, or other sensitive content. Review actions manually.
+Apps Script uses request/response polling rather than a persistent WebSocket. Android polls every two seconds. Apps Script quotas, Android battery management, and network conditions affect availability. Keep the phone unlocked during tests.
