@@ -194,8 +194,11 @@ Your final response must begin with NEXORA_RESULT: immediately followed by the J
             "click_text" -> {
                 val target = action.optString("text").trim()
                 if (target.isEmpty()) error("Blocked empty click target.")
-                val forbidden = listOf("publish", "post", "send", "submit", "delete", "pay", "purchase", "confirm", "place order", "transfer")
-                if (forbidden.any { target.equals(it, ignoreCase = true) }) error("Final/irreversible button '$target' must be clicked manually.")
+                val forbidden = listOf("publish", "post", "send", "submit", "delete", "pay", "purchase", "confirm", "place order", "transfer", "share")
+                val normalized = target.lowercase()
+                if (forbidden.any { normalized == it || normalized.startsWith("$it ") }) {
+                    error("Final/irreversible button '$target' must be clicked manually.")
+                }
             }
             "type_text" -> if (action.optString("text").isEmpty()) error("Blocked empty text entry.")
             "scroll" -> if (action.optString("direction") !in listOf("up", "down")) error("Invalid scroll direction.")
