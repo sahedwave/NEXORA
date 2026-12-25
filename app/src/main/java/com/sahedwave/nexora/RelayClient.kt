@@ -10,30 +10,32 @@ class RelayClient(private val endpoint: String, private val token: String) {
         val u = endpoint + "?action=poll&token=" + URLEncoder.encode(token, "UTF-8") + "&_=" + System.currentTimeMillis()
         val c = URL(u).openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 20000
-        return try { JSONObject(c.inputStream.bufferedReader().use { it.readText() }) } finally { c.disconnect() }
+        return try { JSONObject(readResponse(c)) } finally { c.disconnect() }
     }
+
     fun post(data: JSONObject): JSONObject {
         data.put("token", token)
-        val body = data.toString().toByteArray(Charsets.UTF_8)
-        var url = URL(endpoint)
-        repeat(4) { n ->
-            val c = url.openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.doOutput = true; c.instanceFollowRedirects = false
-            c.connectTimeout = 15000; c.readTimeout = 20000
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            c.outputStream.use { it.write(body) }
-            val status = c.responseCode
-            if (status in 300..399) {
-                val location = c.getHeaderField("Location") ?: error("Redirect without Location")
-                url = URL(url, location); c.disconnect()
-                if (n == 3) error("Too many redirects")
-            } else {
-                val stream = if (status in 200..299) c.inputStream else c.errorStream
-                val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                c.disconnect()
-                return JSONObject(text)
-            }
+        val c = URL(endpoint).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true; c.instanceFollowRedirects = false
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        c.outputStream.use { it.write(data.toString().toByteArray(Charsets.UTF_8)) }
+        val status = c.responseCode
+        if (status in 300..399) {
+            val location = c.getHeaderField("Location") ?: error("Apps Script redirect omitted Location.")
+            val redirected = URL(URL(endpoint), location).openConnection() as HttpURLConnection
+            redirected.requestMethod = "GET"
+            redirected.connectTimeout = 15000; redirected.readTimeout = 20000
+            return try { JSONObject(readResponse(redirected)) } finally { c.disconnect(); redirected.disconnect() }
         }
-        error("Relay request failed")
+        return try { JSONObject(readResponse(c)) } finally { c.disconnect() }
+    }
+
+    private fun readResponse(c: HttpURLConnection): String {
+        val code = c.responseCode
+        val stream = if (code in 200..299) c.inputStream else c.errorStream
+        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        if (code !in 200..299) error("Relay HTTP $code: $body")
+        return body
     }
 }
