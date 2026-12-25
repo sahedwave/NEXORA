@@ -152,7 +152,7 @@ class MainActivity : Activity() {
 You are the reasoning engine for NEXORA, an Android browser automation tool.
 Use ONLY the supplied current browser accessibility text to decide the next small set of actions.
 
-Return one JSON object, no Markdown. Your final response must begin with the exact prefix NEXORA_RESULT: immediately followed by the JSON object:
+Return one JSON object, no Markdown:
 {"actions":[{"type":"click_text","text":"exact visible label"}],"note":"brief status"}
 
 Allowed actions (maximum 5):
@@ -181,6 +181,8 @@ $previous
 
 CURRENT BROWSER ACCESSIBILITY TEXT:
 $screen
+
+Your final response must begin with NEXORA_RESULT: immediately followed by the JSON object. Do not use code fences.
     """.trimIndent()
 
     private fun validateAction(action: JSONObject) {
