@@ -10,6 +10,9 @@ NEXORA is an Android Accessibility-based browser controller with a Google Apps S
 
 This is the phone execution and cloud relay layer. It does NOT yet give this ChatGPT conversation a direct callable connection to Apps Script. The dashboard is a manual operator surface; direct ChatGPT integration is a separate engineering task.
 
+## Current implementation status
+The Android cloud relay and manual operator console are implemented on this branch. The APK build and live phone-to-Apps-Script test still need verification. The same ChatGPT conversation cannot yet call this relay directly.
+
 ## Deploy Apps Script
 1. Open https://script.google.com/ and create a project called NEXORA Cloud Relay.
 2. Replace Code.gs with cloud/Code.gs.
