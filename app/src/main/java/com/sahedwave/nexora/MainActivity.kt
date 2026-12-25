@@ -90,7 +90,9 @@ Rules: create at most 5 actions; never request passwords, OTPs, payment data, or
                 val screen = service.screenText()
                 val answer = OllamaClient.generate(baseUrl.text.toString(), model.text.toString(),
                     systemPrompt, "USER TASK:\n$request\n\nCURRENT SCREEN:\n$screen")
-                val firstBrace = answer.indexOf("{")\n                val lastBrace = answer.lastIndexOf("}")\n                val jsonText = if (firstBrace >= 0 && lastBrace > firstBrace) answer.substring(firstBrace, lastBrace + 1) else ""
+                val firstBrace = answer.indexOf("{")
+                val lastBrace = answer.lastIndexOf("}")
+                val jsonText = if (firstBrace >= 0 && lastBrace > firstBrace) answer.substring(firstBrace, lastBrace + 1) else ""
                 val parsed = JSONObject(jsonText)
                 pendingActions = parsed.optJSONArray("actions") ?: JSONArray()
                 show("PLAN (review before execution)\n${parsed.optString("note")}\n\n${pendingActions.toString(2)}")
