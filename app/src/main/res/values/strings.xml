@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">NEXORA</string>
+    <string name="accessibility_description">Allows NEXORA to inspect visible screen text and perform approved browser actions.</string>
+</resources>
