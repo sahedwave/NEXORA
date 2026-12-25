@@ -39,6 +39,7 @@ class MainActivity : Activity() {
         body.addView(secret, ViewGroup.LayoutParams(-1,-2))
         btn("Save connection") { save(); show("Settings saved.") }
         btn("Enable Accessibility") { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connection successful.")); show("Apps Script response: $r") } }
         btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connected.")); show("Relay response: $r") } }
         btn("Inspect browser") { show(NexoraAccessibilityService.instance?.lastExternalScreenText()?.let { it.first+"\n\n"+it.second } ?: "No browser captured. Open Chrome first.") }
         btn("Start live listener") { startListener() }
