@@ -19,6 +19,7 @@ class MainActivity : Activity() {
     private val running = AtomicBoolean(false)
     private lateinit var task: EditText
     private lateinit var output: TextView
+    @Volatile private var lastWaitDiagnostics: String = "No ChatGPT polling diagnostics yet."
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,10 +107,10 @@ class MainActivity : Activity() {
             val prompt = buildPrompt(request, page, previousNote, turn)
             show("Turn $turn/8 · Sending page context to ChatGPT…")
             if (!service.sendChatGPTMessage(prompt)) {
-                error("Could not enter or send a message. ChatGPT's UI may have changed.")
+                error("Could not enter or send a message.\nSend diagnostic: ${service.lastSendDiagnostic}")
             }
-            show("Turn $turn/8 · Waiting for ChatGPT…")
-            val response = waitForPlan(service, 120000) ?: error("Timed out waiting for a valid ChatGPT action plan.")
+            show("Turn $turn/8 · Waiting for ChatGPT…\nPrompt chars: ${prompt.length}\n${service.lastSendDiagnostic}")
+            val response = waitForPlan(service, 120000) ?: error("Timed out waiting for a valid ChatGPT action plan.\n\n${service.lastSendDiagnostic}\n\n$lastWaitDiagnostics")
             val actions = response.optJSONArray("actions") ?: JSONArray()
             previousNote = response.optString("note")
             if (actions.length() == 0) {
@@ -225,6 +226,11 @@ Your final response must begin with NEXORA_RESULT: immediately followed by the J
             val candidate = extractPlan(screen)
             val generating = screen.contains("Stop generating", ignoreCase = true) ||
                 screen.contains("Stop response", ignoreCase = true)
+            val marker = "NEXORA_RESULT:"
+            val markerCount = Regex(Regex.escape(marker)).findAll(screen).count()
+            val markerIndex = screen.lastIndexOf(marker)
+            val tail = screen.takeLast(1400)
+            lastWaitDiagnostics = "POLL DIAGNOSTICS\nActive package: ${service.activeWindowPackage()}\nScreen chars: ${screen.length}\nMarker count: $markerCount\nLast marker index: $markerIndex\nJSON candidate parsed: ${candidate != null}\nGeneration indicator visible: $generating\nScreen tail:\n$tail"
             if (candidate != null && !generating) {
                 val current = candidate.toString()
                 if (current == lastJson) stableCount++ else { lastJson = current; stableCount = 1 }
