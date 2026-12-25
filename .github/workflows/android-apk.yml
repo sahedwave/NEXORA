@@ -3,6 +3,8 @@ name: Android Debug APK
 on:
   push:
     branches: [main, apps-script-relay]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
