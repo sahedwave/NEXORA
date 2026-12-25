@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         if (!running.compareAndSet(false, true)) { show("The agent is already running."); return }
         executor.execute {
             try { runAgent(request) }
-            catch (e: Exception) { show("Agent stopped: \${e.message ?: e.javaClass.simpleName}") }
+            catch (e: Exception) { show("Agent stopped: ${e.message ?: e.javaClass.simpleName}") }
             finally { running.set(false) }
         }
     }
@@ -120,7 +120,7 @@ class MainActivity : Activity() {
             if (actions.length() > 5) error("Safety stop: more than 5 actions returned.")
             if (!service.openPackage(targetPackage)) error("Could not return to the original browser.")
             Thread.sleep(900)
-            show("Turn $turn/8 · Executing \${actions.length()} browser action(s)…\n$previousNote")
+            show("Turn $turn/8 · Executing ${actions.length()} browser action(s)…\n$previousNote")
             for (i in 0 until actions.length()) {
                 if (!running.get()) break
                 val action = actions.getJSONObject(i)
@@ -134,7 +134,7 @@ class MainActivity : Activity() {
                     else -> false
                 }
                 if (!ok) {
-                    show("Stopped at browser action \${i + 1}. The target may have changed. Inspect the page and retry.\n\n$previousNote")
+                    show("Stopped at browser action ${i + 1}. The target may have changed. Inspect the page and retry.\n\n$previousNote")
                     return
                 }
                 Thread.sleep(1100)
@@ -152,7 +152,7 @@ class MainActivity : Activity() {
 You are the reasoning engine for NEXORA, an Android browser automation tool.
 Use ONLY the supplied current browser accessibility text to decide the next small set of actions.
 
-Return exactly one JSON object, no Markdown:
+Return one JSON object, no Markdown. Your final response must begin with the exact prefix NEXORA_RESULT: immediately followed by the JSON object:
 {"actions":[{"type":"click_text","text":"exact visible label"}],"note":"brief status"}
 
 Allowed actions (maximum 5):
@@ -231,27 +231,30 @@ $screen
     }
 
     private fun extractPlan(text: String): JSONObject? {
-        var result: JSONObject? = null
-        for (start in text.indices) {
-            if (text[start] != '{') continue
+        val marker = "NEXORA_RESULT:"
+        val markerIndex = text.lastIndexOf(marker)
+        if (markerIndex < 0) return null
+        val response = text.substring(markerIndex + marker.length)
+        for (start in response.indices) {
+            if (response[start] != '{') continue
             var depth = 0
             var inString = false
             var escaped = false
-            for (i in start until text.length) {
-                val c = text[i]
+            for (i in start until response.length) {
+                val ch = response[i]
                 if (inString) {
                     if (escaped) escaped = false
-                    else if (c == '\\\\') escaped = true
-                    else if (c == '"') inString = false
-                } else when (c) {
+                    else if (ch.code == 92) escaped = true
+                    else if (ch == '"') inString = false
+                } else when (ch) {
                     '"' -> inString = true
                     '{' -> depth++
                     '}' -> {
                         depth--
                         if (depth == 0) {
                             try {
-                                val obj = JSONObject(text.substring(start, i + 1))
-                                if (obj.optJSONArray("actions") != null) result = obj
+                                val obj = JSONObject(response.substring(start, i + 1))
+                                if (obj.optJSONArray("actions") != null) return obj
                             } catch (_: Exception) { }
                             break
                         }
@@ -259,7 +262,7 @@ $screen
                 }
             }
         }
-        return result
+        return null
     }
 
     private fun show(message: String) = runOnUiThread { output.text = message }
