@@ -43,7 +43,7 @@ Rules: create at most 5 actions; never request passwords, OTPs, payment data, or
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(content)
-        root.addView(scroll, ViewGroup.LayoutParams(-1, 0).also { it.height = 0 })
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
         fun label(text: String) {
@@ -90,7 +90,7 @@ Rules: create at most 5 actions; never request passwords, OTPs, payment data, or
                 val screen = service.screenText()
                 val answer = OllamaClient.generate(baseUrl.text.toString(), model.text.toString(),
                     systemPrompt, "USER TASK:\n$request\n\nCURRENT SCREEN:\n$screen")
-                val jsonText = answer.substringAfter("{", "").let { if (it.isEmpty()) "" else "{$it" }
+                val firstBrace = answer.indexOf("{")\n                val lastBrace = answer.lastIndexOf("}")\n                val jsonText = if (firstBrace >= 0 && lastBrace > firstBrace) answer.substring(firstBrace, lastBrace + 1) else ""
                 val parsed = JSONObject(jsonText)
                 pendingActions = parsed.optJSONArray("actions") ?: JSONArray()
                 show("PLAN (review before execution)\n${parsed.optString("note")}\n\n${pendingActions.toString(2)}")
