@@ -11,6 +11,8 @@ class NexoraAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var lastExternalPackage: String? = null
     @Volatile private var lastExternalText: String = ""
+    @Volatile var lastSendDiagnostic: String = "Not sent yet."
+        private set
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
@@ -49,6 +51,8 @@ class NexoraAccessibilityService : AccessibilityService() {
         return collectText(root)
     }
 
+    fun activeWindowPackage(): String = rootInActiveWindow?.packageName?.toString() ?: "null"
+
     private fun collectText(root: AccessibilityNodeInfo): String {
         val out = StringBuilder()
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
@@ -69,17 +73,26 @@ class NexoraAccessibilityService : AccessibilityService() {
     fun hasEditableField(): Boolean = rootInActiveWindow?.let { findEditable(it) != null } ?: false
 
     fun sendChatGPTMessage(message: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val field = findEditable(root) ?: return false
+        lastSendDiagnostic = "Starting send; prompt chars=${message.length}"
+        val root = rootInActiveWindow ?: run { lastSendDiagnostic = "FAIL: no active root before typing"; return false }
+        lastSendDiagnostic = "Active package before typing=${root.packageName}"
+        val field = findEditable(root) ?: run { lastSendDiagnostic += "; FAIL: no editable field"; return false }
         field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
         }
-        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
-        Thread.sleep(400)
-        val freshRoot = rootInActiveWindow ?: return false
-        val send = findSendButton(freshRoot) ?: return false
-        return send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            lastSendDiagnostic += "; FAIL: ACTION_SET_TEXT returned false"
+            return false
+        }
+        lastSendDiagnostic += "; text set=true"
+        Thread.sleep(700)
+        val freshRoot = rootInActiveWindow ?: run { lastSendDiagnostic += "; FAIL: no root before send"; return false }
+        lastSendDiagnostic += "; package before send=${freshRoot.packageName}"
+        val send = findSendButton(freshRoot) ?: run { lastSendDiagnostic += "; FAIL: send button not found"; return false }
+        val clicked = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        lastSendDiagnostic += "; send click=$clicked"
+        return clicked
     }
 
     private fun findEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
