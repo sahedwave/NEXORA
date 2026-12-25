@@ -71,21 +71,22 @@ class NexoraAccessibilityService : AccessibilityService() {
     fun openUrl(url: String): Boolean {
         val safe = url.trim()
         if (!safe.startsWith("https://") && !safe.startsWith("http://")) return false
-        val root = rootInActiveWindow ?: return false
-        val editables = ArrayList<AccessibilityNodeInfo>()
-        fun collect(n: AccessibilityNodeInfo?) {
-            if (n == null) return
-            if (n.isEditable && n.isVisibleToUser) editables.add(n)
-            for (i in 0 until n.childCount) collect(n.getChild(i))
+        return try {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(safe)
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            intent.setPackage("com.android.chrome")
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                intent.setPackage(null)
+                startActivity(intent)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
-        collect(root)
-        val address = editables.firstOrNull() ?: return false
-        address.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val args = android.os.Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, safe)
-        }
-        val set = address.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        return set && address.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
     }
 
     fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
