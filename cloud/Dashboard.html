@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><base target="_top"><style>
+body{font:16px system-ui;max-width:760px;margin:24px auto;padding:0 16px;color:#18212f}
+input,select,button{font:inherit;padding:10px;margin:5px 0;max-width:100%;box-sizing:border-box}
+input{width:100%}button{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f5f8;padding:12px;border-radius:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+</style></head><body>
+<h2>NEXORA Cloud Console</h2>
+<p>Commands are delivered to the paired Android device. Final publish/send/payment actions are intentionally not supported.</p>
+<div class="row"><select id="type"><option value="open_url">Open URL</option><option value="click_text">Click visible text</option><option value="type_text">Type text</option><option value="scroll">Scroll</option><option value="back">Back</option><option value="inspect">Inspect screen</option></select><input id="value" placeholder="URL, exact visible label, or text"></div>
+<button onclick="send()">Queue command</button><button onclick="refresh()">Refresh device state</button>
+<p id="status">Connecting…</p><h3>Latest browser state</h3><pre id="state">No state received yet.</pre>
+<h3>Latest execution result</h3><pre id="result">No result yet.</pre><h3>Command status</h3><pre id="command">No command queued.</pre>
+<script>
+function send(){const t=document.getElementById('type').value,v=document.getElementById('value').value;
+google.script.run.withSuccessHandler(c=>{document.getElementById('status').textContent='Queued command #'+c.id;refresh();})
+.withFailureHandler(e=>document.getElementById('status').textContent=e.message).queueCommand(t,v);}
+function refresh(){google.script.run.withSuccessHandler(d=>{
+document.getElementById('state').textContent=d.state?('Package: '+d.state.packageName+'\nUpdated: '+d.state.updatedAt+'\n\n'+d.state.text):'No state received yet.';
+document.getElementById('result').textContent=d.result?JSON.stringify(d.result,null,2):'No result yet.';
+document.getElementById('command').textContent=d.command?JSON.stringify(d.command,null,2):'No command queued.';
+document.getElementById('status').textContent='Refreshed '+new Date().toLocaleTimeString();
+}).withFailureHandler(e=>document.getElementById('status').textContent=e.message).getConsoleData();}
+refresh();setInterval(refresh,4000);
+</script></body></html>
