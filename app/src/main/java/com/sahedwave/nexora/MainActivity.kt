@@ -1,3 +1,5 @@
+// APPLY (2 of 4): put this exact code in app/src/main/java/com/sahedwave/nexora/MainActivity.kt on branch feat/chatgpt-command-listener (replace the whole file, or create it).
+// Do not change or shorten it. Wait for all 4 parts, then commit them together.
 package com.sahedwave.nexora
 
 import android.app.Activity
@@ -57,6 +59,9 @@ class MainActivity : Activity() {
             show(browser?.let { it.first + "\n\n" + it.second }
                 ?: "No browser screen captured. Open Chrome first.")
         }
+
+        button("View action log") { show(NexLog.read(this)) }
+        button("Clear action log") { NexLog.clear(this); show("Log cleared.") }
 
         label("Manual browser commands")
         command = EditText(this).apply {
