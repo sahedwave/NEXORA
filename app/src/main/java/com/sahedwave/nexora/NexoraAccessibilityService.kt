@@ -209,7 +209,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             try {
                 when (c.action) {
                     "open_url" -> {
-                        require(c.value.startsWith("https://") || c.value.startsWith("http://")) { "Only http/https URLs are allowed." }
+                        require(isSafeNavigationUrl(c.value)) { "Navigation blocked: URL is malformed or resembles a consequential action endpoint." }
                         ok = openUrl(c.value); message = "Opened ${c.value}"
                     }
                     "click_text" -> {
@@ -220,9 +220,16 @@ class NexoraAccessibilityService : AccessibilityService() {
                     "type_text" -> {
                         require(c.value.isNotEmpty())
                         val active = rootInActiveWindow ?: throw IllegalStateException("No active window.")
-                        val target = findEditable(active) ?: throw IllegalStateException("No editable field.")
-                        require(!target.isPassword) { "Safety block: password fields cannot be filled." }
-                        ok = typeText(c.value); message = "Typed requested non-password text."
+                        val target = findFocusedEditable(active) ?: throw IllegalStateException("No focused editable field; refusing to type into an arbitrary field or Chrome address bar.")
+                        require(!isSensitiveField(target)) { "Safety block: password, OTP, card, PIN, or credential fields cannot be filled." }
+                        ok = typeText(c.value); message = "Typed requested text into the focused non-sensitive field."
+                    }
+                    "press_enter" -> {
+                        val active = rootInActiveWindow ?: throw IllegalStateException("No active window.")
+                        val target = findFocusedEditable(active) ?: throw IllegalStateException("No focused editable field.")
+                        require(!isSensitiveField(target)) { "Safety block: Enter is blocked in sensitive fields." }
+                        ok = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                        message = "Pressed Enter in the focused non-sensitive field."
                     }
                     "scroll" -> {
                         require(c.value == "up" || c.value == "down") { "scroll value must be up or down." }
@@ -366,11 +373,41 @@ class NexoraAccessibilityService : AccessibilityService() {
         if (node == null || node.isShowingHintText) "" else node.text?.toString().orEmpty()
 
     private fun isConsequentialLabel(label: String): Boolean {
-        val normalized = label.lowercase().replace(Regex("[^a-z0-9 ]"), " ").trim()
+        val normalized = label.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").trim()
         val actionWords = listOf("buy", "purchase", "order", "checkout", "pay", "payment",
             "transfer", "send", "submit", "post", "publish", "share", "delete", "remove",
-            "confirm", "subscribe", "reserve", "book", "donate", "upgrade", "cart", "basket")
-        return actionWords.any { Regex("\\b" + it + "\\b").containsMatchIn(normalized) }
+            "confirm", "subscribe", "reserve", "book", "donate", "upgrade", "cart", "basket",
+            "পেমেন্ট", "কিনুন", "অর্ডার", "পাঠান", "জমা", "মুছুন", "নিশ্চিত", "বুক", "শেয়ার",
+            "شراء", "دفع", "تحويل", "حذف", "إرسال", "تأكيد")
+        return actionWords.any { normalized.contains(it) }
+    }
+
+    private fun findFocusedEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (n.isVisibleToUser && n.isEditable && n.isEnabled && n.isFocused) return n
+        for (i in 0 until n.childCount) findFocusedEditable(n.getChild(i) ?: continue)?.let { return it }
+        return null
+    }
+
+    private fun isSensitiveField(node: AccessibilityNodeInfo): Boolean {
+        if (node.isPassword) return true
+        val labels = listOf(node.text?.toString(), node.contentDescription?.toString(), node.hintText?.toString(),
+            node.viewIdResourceName).filterNot { it.isNullOrBlank() }.joinToString(" ").lowercase()
+        val terms = listOf("password", "passcode", "otp", "one time", "one-time", "verification code",
+            "security code", "authentication code", "auth code", "2fa", "mfa", "card number",
+            "credit card", "debit card", "cvv", "cvc", "expiry", "expiration", "bank account",
+            "account number", "routing number", "pin", "recovery code", "পাসওয়ার্ড", "ওটিপি",
+            "যাচাইকরণ কোড", "কার্ড নম্বর", "সিভিভি", "পিন")
+        return terms.any { labels.contains(it) }
+    }
+
+    private fun isSafeNavigationUrl(raw: String): Boolean {
+        val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return false }
+        if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) return false
+        val actionTerms = listOf("checkout", "purchase", "buy", "payment", "pay", "transfer", "delete",
+            "remove", "unsubscribe", "cancel", "confirm", "submit", "order", "booking", "reserve",
+            "donate", "logout", "signout", "send")
+        val pathAndQuery = (uri.path.orEmpty() + " " + uri.query.orEmpty()).lowercase()
+        return actionTerms.none { Regex("(^|[^a-z])" + it + "([^a-z]|$)").containsMatchIn(pathAndQuery) }
     }
 
     private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -696,8 +733,8 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun typeText(value: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val node = findEditable(root) ?: return false
-        if (node.isPassword) return false
+        val node = findFocusedEditable(root) ?: return false
+        if (isSensitiveField(node)) return false
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
