@@ -64,24 +64,48 @@ class MainActivity : Activity() {
         if (NexoraAccessibilityService.instance==null) { show("Enable NEXORA Accessibility first."); return }
         if (!listening.compareAndSet(false,true)) { show("Already listening."); return }
         async {
-            val relay=client(); val service=NexoraAccessibilityService.instance ?: error("Accessibility disconnected.")
-            show("Connected. Waiting for commands…")
-            while(listening.get()) {
-                val c=relay.poll().optJSONObject("command")
-                if(c!=null) {
-                    val id=c.optString("id")
+            var retryDelayMs = 2000L
+            try {
+                val relay = client()
+                show("Connected. Waiting for commands…")
+                while (listening.get()) {
                     try {
-                        val msg=execute(c.optString("type"),c.optString("value"),service)
-                        relay.post(JSONObject().put("action","result").put("id",id).put("ok",true).put("message",msg))
-                        sendState(relay,service); show("Command #$id completed: $msg")
-                    } catch(e:Exception) {
-                        relay.post(JSONObject().put("action","result").put("id",id).put("ok",false).put("message",e.message ?: "failed"))
-                        show("Command #$id failed: ${e.message}")
+                        val service = NexoraAccessibilityService.instance
+                        if (service == null) {
+                            show("Accessibility disconnected. Re-enable it; listener will keep checking.")
+                            Thread.sleep(3000)
+                            continue
+                        }
+                        val c = relay.poll().optJSONObject("command")
+                        if (c != null) {
+                            val id = c.optString("id")
+                            try {
+                                val msg = execute(c.optString("type"), c.optString("value"), service)
+                                relay.post(JSONObject().put("action", "result").put("id", id).put("ok", true).put("message", msg))
+                                try { sendState(relay, service) } catch (stateError: Exception) {
+                                    show("Command #$id completed; state upload failed: ${stateError.message}")
+                                }
+                                show("Command #$id completed: $msg")
+                            } catch (e: Exception) {
+                                relay.post(JSONObject().put("action", "result").put("id", id).put("ok", false).put("message", e.message ?: "failed"))
+                                show("Command #$id failed: ${e.message}")
+                            }
+                        }
+                        retryDelayMs = 2000L
+                        Thread.sleep(2000)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    } catch (e: Exception) {
+                        show("Relay/listener error: ${e.message ?: e.javaClass.simpleName}. Retrying in ${retryDelayMs / 1000}s.")
+                        Thread.sleep(retryDelayMs)
+                        retryDelayMs = (retryDelayMs * 2).coerceAtMost(30000L)
                     }
                 }
-                Thread.sleep(2000)
+            } finally {
+                listening.set(false)
+                show("Listener stopped.")
             }
-            show("Listener stopped.")
         }
     }
     private fun execute(type:String, value:String, service:NexoraAccessibilityService):String {
