@@ -226,11 +226,14 @@ class NexoraAccessibilityService : AccessibilityService() {
         true
     } catch (_: Exception) { false }
 
-    private fun openPackage(pkg: String): Boolean = try {
-        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        startActivity(intent); true
-    } catch (_: Exception) { false }
+    private fun openPackage(pkg: String): Boolean {
+        return try {
+            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(intent)
+            true
+        } catch (_: Exception) { false }
+    }
 
     private fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     override fun onInterrupt() { stopBridge() }
