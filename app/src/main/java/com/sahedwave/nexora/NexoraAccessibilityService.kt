@@ -3,6 +3,7 @@ package com.sahedwave.nexora
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.Handler
+import android.os.Build
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,9 +15,15 @@ class NexoraAccessibilityService : AccessibilityService() {
     @Volatile var lastSendDiagnostic: String = "Not sent yet."
         private set
 
+    private val chatGPTCommandListener by lazy { ChatGPTCommandListener(this) }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == CHATGPT_PACKAGE) return
+        if (pkg == packageName) return
+        if (pkg == CHATGPT_PACKAGE) {
+            chatGPTCommandListener.onAccessibilityEvent(event)
+            return
+        }
         if (pkg != CHROME_PACKAGE && pkg != SAMSUNG_BROWSER_PACKAGE) return
         handler.removeCallbacks(captureExternalScreen)
         handler.postDelayed(captureExternalScreen, 300)
@@ -31,7 +38,21 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
-    override fun onServiceConnected() { instance = this }
+
+    override fun onServiceConnected() {
+        instance = this
+    }
+
+    fun startChatGPTListener(): String = chatGPTCommandListener.arm()
+
+    fun stopChatGPTListener() = chatGPTCommandListener.stop()
+
+    fun pressEnter(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        val root = rootInActiveWindow ?: return false
+        val field = findEditable(root) ?: return false
+        return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
 
     override fun onDestroy() {
         if (instance === this) instance = null
