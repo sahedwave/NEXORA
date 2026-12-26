@@ -90,7 +90,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         if (!bridgeEnabled || commandInFlight) return@Runnable
         val root = rootInActiveWindow ?: return@Runnable
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return@Runnable
-        val cmd = parseCommand(collectText(root)) ?: return@Runnable
+        val cmd = parseCommand(collectCommandText(root)) ?: return@Runnable
         if (cmd.id.isBlank() || cmd.session != sessionToken || processed.contains(cmd.id)) return@Runnable
         processed.add(cmd.id)
         while (processed.size > 500) processed.remove(processed.first())
@@ -308,6 +308,19 @@ class NexoraAccessibilityService : AccessibilityService() {
                 commandInFlight = false
             }
         }, 5000)
+    }
+
+    private fun collectCommandText(root: AccessibilityNodeInfo): String {
+        val out = StringBuilder()
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 30) return
+            val values = listOf(node.text?.toString(), node.contentDescription?.toString())
+                .filterNot { it.isNullOrBlank() }.distinct()
+            for (value in values) out.append(value).append("\\n")
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        return out.toString()
     }
 
     private fun collectText(root: AccessibilityNodeInfo): String {
@@ -606,27 +619,27 @@ class NexoraAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val requested = target.trim()
         if (requested.isEmpty()) return false
-
         val matches = root.findAccessibilityNodeInfosByText(requested)
         for (match in matches) {
             if (!match.isVisibleToUser) continue
+            val exactChild = match.text?.toString()?.trim().equals(requested, ignoreCase = true) ||
+                match.contentDescription?.toString()?.trim().equals(requested, ignoreCase = true)
+            if (!exactChild) continue
 
-            var clickable: AccessibilityNodeInfo? = match
-            while (clickable != null && !clickable.isClickable) {
-                clickable = clickable.parent
+            var ancestor: AccessibilityNodeInfo? = match
+            var clickable: AccessibilityNodeInfo? = null
+            var depth = 0
+            var blocked = false
+            while (ancestor != null && depth < 8) {
+                val label = nodeLabel(ancestor)
+                if (label.isNotBlank() && isConsequentialLabel(label)) blocked = true
+                if (clickable == null && ancestor.isClickable) clickable = ancestor
+                ancestor = ancestor.parent
+                depth++
             }
-
+            if (blocked) continue
             val control = clickable ?: continue
-            if (!control.isVisibleToUser) continue
-
-            // Validate the actual clickable control, not the partial-text child
-            // returned by Android's search (e.g. "now" inside "Buy now").
-            val controlText = control.text?.toString()?.trim().orEmpty()
-            val controlDescription = control.contentDescription?.toString()?.trim().orEmpty()
-            val exactLabel = controlText.equals(requested, ignoreCase = true) ||
-                controlDescription.equals(requested, ignoreCase = true)
-            if (!exactLabel) continue
-
+            if (!control.isVisibleToUser || !control.isEnabled) continue
             return control.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
         return false
@@ -645,7 +658,19 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun scroll(down: Boolean): Boolean {
         val root = rootInActiveWindow ?: return false
-        return root.performAction(if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 30) return
+            if (node.isVisibleToUser && node.isEnabled && node.isScrollable) candidates.add(node)
+            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return candidates.sortedByDescending {
+            val bounds = Rect()
+            it.getBoundsInScreen(bounds)
+            bounds.width().toLong() * bounds.height().toLong()
+        }.any { it.performAction(action) }
     }
 
     private fun openUrl(url: String): Boolean = try {
