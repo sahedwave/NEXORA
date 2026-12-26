@@ -347,7 +347,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     private fun collectCommandText(root: AccessibilityNodeInfo): String {
         val out = StringBuilder()
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 30) return
+            if (node == null) return
             val values = listOf(node.text?.toString(), node.contentDescription?.toString())
                 .filterNot { it.isNullOrBlank() }.distinct()
             for (value in values) out.append(value).append("\\n")
@@ -447,7 +447,7 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun nodeLabel(n: AccessibilityNodeInfo): String =
         listOf(n.text?.toString(), n.contentDescription?.toString())
-            .filterNot { it.isNullOrBlank() }.distinct().joinToString(" ").take(100)
+            .filterNot { it.isNullOrBlank() }.distinct().joinToString(" ")
 
     // Match nodes regardless of clickability; climb to a clickable ancestor only for ACTION_CLICK.
     private fun findSend(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
