@@ -12,81 +12,135 @@ class MainActivity : Activity() {
     private lateinit var command: EditText
     private lateinit var status: TextView
 
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastSaved: String? = null
+    private val refresh = object : Runnable {
+        override fun run() {
+            val saved = getSharedPreferences("nexora", MODE_PRIVATE).getString("last_chat_status", null)
+            if (saved != null && saved != lastSaved) { lastSaved = saved; status.text = saved }
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(fill: String, line: String? = null) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(android.graphics.Color.parseColor(fill))
+            cornerRadius = dp(14).toFloat()
+            if (line != null) setStroke(dp(1), android.graphics.Color.parseColor(line))
+        }
+
+    private fun text(value: String, size: Float, color: String, bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(android.graphics.Color.parseColor(color))
+            if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+
+    private fun button(parent: LinearLayout, value: String, fill: String = "#FFFFFF",
+                       color: String = "#1F2937", line: String? = "#D1D5DB", action: () -> Unit) {
+        val b = Button(this).apply {
+            text = value
+            isAllCaps = false
+            textSize = 15f
+            stateListAnimator = null
+            setTextColor(android.graphics.Color.parseColor(color))
+            background = rounded(fill, line)
+            setOnClickListener { action() }
+        }
+        parent.addView(b, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+    }
+
+    private fun card(parent: LinearLayout, title: String): LinearLayout {
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded("#FFFFFF", "#E5E7EB")
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        c.addView(text(title, 13f, "#6B7280", true))
+        parent.addView(c, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        return c
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply { orientation = 1; setPadding(22, 18, 22, 18) }
-        val scroll = ScrollView(this)
-        val body = LinearLayout(this).apply { orientation = 1 }
+        window.statusBarColor = android.graphics.Color.parseColor("#F3F4F6")
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        val scroll = ScrollView(this).apply {
+            fitsSystemWindows = true
+            setBackgroundColor(android.graphics.Color.parseColor("#F3F4F6"))
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(24))
+        }
         scroll.addView(body)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        setContentView(scroll)
 
-        fun label(value: String) {
-            body.addView(TextView(this).apply {
-                text = value
-                textSize = 14f
-                setPadding(0, 10, 0, 4)
-            })
-        }
-        fun button(value: String, action: () -> Unit) {
-            body.addView(Button(this).apply {
-                text = value
-                setOnClickListener { action() }
-            })
-        }
+        body.addView(text("NEXORA", 28f, "#111827", true))
+        body.addView(text("ChatGPT browser controller", 14f, "#6B7280"))
 
-        label("NEXORA · Local Browser Controller")
-        label("Direct ChatGPT command listener")
-        button("Enable Accessibility") {
-            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        status = text("Ready. Enable accessibility, then start the listener.", 14f, "#1F2937").apply {
+            setTextIsSelectable(true)
+            maxLines = 12
+            movementMethod = android.text.method.ScrollingMovementMethod()
         }
-        button("Start ChatGPT listener") {
+        card(body, "STATUS").addView(status)
+
+        val main = card(body, "LISTENER")
+        button(main, "Start listener", "#4F46E5", "#FFFFFF", null) {
             show(NexoraAccessibilityService.instance?.startChatGPTListener()
                 ?: "Enable NEXORA Accessibility first.")
         }
-        button("Stop ChatGPT listener") {
+        button(main, "Stop listener", "#FEF2F2", "#B91C1C", "#FCA5A5") {
             NexoraAccessibilityService.instance?.stopChatGPTListener()
             getSharedPreferences("nexora", MODE_PRIVATE)
                 .edit().putBoolean("chat_listener_armed", false).apply()
             show("ChatGPT listener stopped.")
         }
-        button("Reset ChatGPT session") {
-            getSharedPreferences("nexora", MODE_PRIVATE).edit().remove("chat_session").apply()
-            show("ChatGPT session reset. Start the listener again before using a different conversation.")
+
+        val setup = card(body, "SETUP AND TOOLS")
+        button(setup, "Enable accessibility") {
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        button("Inspect browser") {
+        button(setup, "Reset ChatGPT session") {
+            getSharedPreferences("nexora", MODE_PRIVATE).edit().remove("chat_session").apply()
+            show("ChatGPT session reset. Start the listener again.")
+        }
+        button(setup, "Inspect browser") {
             val browser = NexoraAccessibilityService.instance?.lastExternalScreenText()
             show(browser?.let { it.first + "\n\n" + it.second }
                 ?: "No browser screen captured. Open Chrome first.")
         }
 
-        button("View action log") { show(NexLog.read(this)) }
-        button("Clear action log") { NexLog.clear(this); show("Log cleared.") }
-
-        label("Manual browser commands")
+        val manual = card(body, "MANUAL COMMAND")
         command = EditText(this).apply {
-            hint = "open https://example.com | click Login | type hello | scroll down | back | inspect"
-            setSingleLine(false)
-            minLines = 2
+            hint = "open https://example.com"
+            textSize = 15f
         }
-        body.addView(command, ViewGroup.LayoutParams(-1, -2))
-        button("Execute command") { runAsync { runLine(command.text.toString()) } }
+        manual.addView(command, LinearLayout.LayoutParams(-1, -2))
+        button(manual, "Run command") { runAsync { runLine(command.text.toString()) } }
 
-        status = TextView(this).apply {
-            text = "Ready. Enable NEXORA Accessibility, then start the ChatGPT listener."
-            textSize = 13f
-            setTextIsSelectable(true)
-            setPadding(0, 18, 0, 24)
-        }
-        body.addView(status)
-        label("Keep the phone unlocked during listening. Consequential actions are blocked.")
+        val log = card(body, "ACTION LOG")
+        button(log, "View log") { show(NexLog.read(this)) }
+        button(log, "Clear log") { NexLog.clear(this); show("Log cleared.") }
+
+        body.addView(text("Keep the phone unlocked while listening.", 12f, "#6B7280").apply {
+            setPadding(0, dp(14), 0, 0)
+        })
     }
 
     override fun onResume() {
         super.onResume()
-        val saved = getSharedPreferences("nexora", MODE_PRIVATE)
-            .getString("last_chat_status", null)
-        if (saved != null && ::status.isInitialized) status.text = saved
+        lastSaved = null
+        ui.post(refresh)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(refresh)
+        super.onPause()
     }
 
     private fun runLine(line: String) {
