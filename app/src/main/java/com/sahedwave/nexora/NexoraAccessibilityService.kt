@@ -279,7 +279,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         val feedback = "NEXORA_FEEDBACK: " + JSONObject()
             .put("id", c.id).put("ok", ok).put("message", message)
             .put("browser", "Chrome").put("page", page.take(9000)).toString() +
-            "\\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
+            "\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
         openPackage(CHATGPT_PACKAGE)
         handler.postDelayed({
             deliverFeedbackWhenChatGPTReady(c, feedback, generation, 0)
@@ -587,7 +587,19 @@ class NexoraAccessibilityService : AccessibilityService() {
         }, 650)
     }
 
-${verifyHelper}    private fun dispatchCalibratedSend(
+    private fun verifyComposerCleared(done: (Boolean) -> Unit, attempt: Int = 0) {
+        val root = rootInActiveWindow
+        val field = if (root?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(root) else null
+        if (field != null && field.isVisibleToUser && editableText(field).isBlank()) {
+            done(true)
+        } else if (attempt >= 8) {
+            done(false)
+        } else {
+            handler.postDelayed({ verifyComposerCleared(done, attempt + 1) }, 500)
+        }
+    }
+
+    private fun dispatchCalibratedSend(
         root: AccessibilityNodeInfo,
         message: String,
         done: (Boolean) -> Unit
