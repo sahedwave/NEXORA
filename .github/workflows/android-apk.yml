@@ -2,7 +2,7 @@ name: Android Debug APK
 
 on:
   push:
-    branches: [main, apps-script-relay]
+    branches: [main, apps-script-relay, local-gpt-chrome-bridge]
   pull_request:
     branches: [main]
   workflow_dispatch:
