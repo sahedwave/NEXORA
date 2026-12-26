@@ -23,6 +23,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     private val executionLog = mutableListOf<String>()
     @Volatile private var pendingFeedbackId: String? = null
     @Volatile private var pendingFeedbackText: String? = null
+    @Volatile private var pendingFeedbackSendAttempted = false
     @Volatile var lastCommandId = "—"
         private set
     @Volatile var lastCommandState = "IDLE"
@@ -193,8 +194,10 @@ class NexoraAccessibilityService : AccessibilityService() {
                 "\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
             pendingFeedbackId = c.id
             pendingFeedbackText = feedback
+            pendingFeedbackSendAttempted = false
             lastFeedbackState = "FEEDBACK_COMPOSED: awaiting submission confirmation."
             val sent = sendChatGPTMessage(feedback)
+            pendingFeedbackSendAttempted = sent
             if (sent) {
                 lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
                 recordDiagnostic("[${c.id}] Feedback composed; awaiting composer-clear confirmation.")
@@ -226,6 +229,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         recordDiagnostic("[$id] FEEDBACK_DELIVERED: composer cleared in ChatGPT.")
         pendingFeedbackId = null
         pendingFeedbackText = null
+        pendingFeedbackSendAttempted = false
         commandInFlight = false
     }
 
@@ -234,7 +238,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return@Runnable
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return@Runnable
         val composer = findEditable(root)?.text?.toString().orEmpty()
-        if (composer.isBlank()) markFeedbackDelivered(id)
+        if (pendingFeedbackSendAttempted && composer.isBlank()) markFeedbackDelivered(id)
     }
 
     private fun scheduleFeedbackTimeout(id: String) {
@@ -243,7 +247,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             val root = rootInActiveWindow
             val composer = if (root?.packageName?.toString() == CHATGPT_PACKAGE)
                 findEditable(root)?.text?.toString().orEmpty() else null
-            if (composer != null && composer.isBlank()) {
+            if (pendingFeedbackSendAttempted && composer != null && composer.isBlank()) {
                 markFeedbackDelivered(id)
             } else {
                 lastFeedbackState = "FEEDBACK_TIMEOUT: no composer-clear confirmation within 5 seconds."
@@ -251,6 +255,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                 recordDiagnostic("[$id] $lastFeedbackState; manual inspection required; no resend attempted.")
                 pendingFeedbackId = null
                 pendingFeedbackText = null
+                pendingFeedbackSendAttempted = false
                 commandInFlight = false
             }
         }, 5000)
@@ -310,6 +315,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun captureManualSendCalibration(event: AccessibilityEvent) {
+        if (pendingFeedbackId != null) pendingFeedbackSendAttempted = true
         val source = event.source ?: return
         val clicked = Rect()
         source.getBoundsInScreen(clicked)
