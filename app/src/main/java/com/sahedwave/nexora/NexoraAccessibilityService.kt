@@ -72,11 +72,11 @@ class NexoraAccessibilityService : AccessibilityService() {
                 if (pendingFeedbackId != null) {
                     handler.removeCallbacks(verifyFeedbackDelivery)
                     handler.postDelayed(verifyFeedbackDelivery, 600)
-                }
+                })
                 if (bridgeEnabled) {
                     handler.removeCallbacks(inspectGPT)
                     handler.postDelayed(inspectGPT, 700)
-                }
+                })
             }
         }
     }
@@ -148,7 +148,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                     "action" -> { if (action != null || reader.peek() != JsonToken.STRING) return null; action = reader.nextString() }
                     "value" -> { if (value != null || reader.peek() != JsonToken.STRING) return null; value = reader.nextString() }
                     else -> return null
-                }
+                })
             }
             reader.endObject()
             if (reader.peek() != JsonToken.END_DOCUMENT || id.isNullOrBlank() ||
@@ -219,7 +219,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             try {
                 check(rootInActiveWindow?.packageName?.toString() == CHROME_PACKAGE) {
                     "Chrome is not in the foreground."
-                }
+                })
                 when (c.action) {
                     "open_url" -> {
                         require(isSafeNavigationUrl(c.value)) { "Navigation blocked: URL is malformed or resembles a consequential action endpoint." }
@@ -256,7 +256,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                     "back" -> { ok = goBack(); message = "Pressed Back." }
                     "inspect" -> { ok = true; message = "Inspected current page." }
                     else -> throw IllegalArgumentException("Unsupported action: ${c.action}")
-                }
+                })
                 if (!ok) message = "Android could not perform action: ${c.action}"
             } catch (e: Exception) { message = e.message ?: "Command rejected." }
             handler.postDelayed({
@@ -649,7 +649,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 80)).build()
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                verifyComposerCleared { cleared ->
+                verifyComposerCleared(done = { cleared ->
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: calibrated Send gesture completed and composer cleared."
@@ -658,7 +658,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                         lastSendDiagnostic = "FAIL: composer did not clear after repeated checks; no second tap performed."
                         done(false)
                     }
-                }
+                })
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 lastSendDiagnostic = "FAIL: calibrated gesture cancelled; no retry performed."
@@ -751,9 +751,9 @@ class NexoraAccessibilityService : AccessibilityService() {
                     lastSendDiagnostic = "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
                     finishPendingSend(false)
                     return@postDelayed
-                }
+                })
                 lastSendDiagnostic = "Send node clicked; verifying composer clear."
-                verifyComposerCleared { cleared ->
+                verifyComposerCleared(done = { cleared ->
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: Send node clicked and composer cleared."
@@ -762,7 +762,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                         lastSendDiagnostic = "FAIL: Send clicked but composer did not clear after repeated checks; no second tap performed."
                         finishPendingSend(false)
                     }
-                }
+                })
                 return@postDelayed
             }
             if (calibrationPrefs.contains("send_calibrated") &&
@@ -779,7 +779,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                     pendingSendMessage = null
                     lastSendDiagnostic = "TIMEOUT: no verified Send tap within 30 seconds; no retry performed."
                     finishPendingSend(false)
-                }
+                })
             }, 30_000)
         }, 500)
     }
