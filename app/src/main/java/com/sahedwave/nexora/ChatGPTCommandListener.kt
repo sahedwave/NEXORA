@@ -153,14 +153,17 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
             }
             val result = when (action) {
                 "open_url" -> {
-                    val uri = Uri.parse(value.trim())
-                    require(uri.scheme == "https" && !uri.host.isNullOrBlank() &&
-                        (uri.path.isNullOrEmpty() || uri.path == "/") &&
-                        uri.query.isNullOrEmpty() && uri.fragment.isNullOrEmpty()) {
-                        "open_url accepts an HTTPS origin homepage only."
+                    val target = value.trim()
+                    val uri = Uri.parse(target)
+                    require(uri.scheme.equals("https", ignoreCase = true) &&
+                        !uri.host.isNullOrBlank() &&
+                        uri.userInfo.isNullOrEmpty() &&
+                        (uri.port == -1 || uri.port == 443)) {
+                        "open_url requires a valid HTTPS URL without embedded credentials or a non-standard port."
                     }
-                    require(service.openUrl(value)) { "Could not open URL in Chrome." }
-                    "Opened " + uri.host + " in Chrome."
+                    require(service.openUrl(target)) { "Could not launch the URL in Chrome." }
+                    "Chrome launch request accepted for " + uri.host +
+                        ". Page navigation/load is not independently verified."
                 }
                 "click_text" -> {
                     val label = value.trim()
