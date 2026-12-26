@@ -755,7 +755,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             val controlLabel = nodeLabel(clickableControl)
             if (isConsequentialLabel(childLabel) || isConsequentialLabel(controlLabel)) continue
             if (!clickableControl.isVisibleToUser || !clickableControl.isEnabled) continue
-            return control.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            return clickableControl.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
         return false
     }
