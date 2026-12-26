@@ -40,6 +40,13 @@ class NexoraAccessibilityService : AccessibilityService() {
     private val composerBoundsAtInsert = Rect()
     private val pendingCalibrationComposerBounds = Rect()
     @Volatile private var calibrationReady = false
+    @Volatile private var pendingSendDone: ((Boolean) -> Unit)? = null
+
+    private fun finishPendingSend(success: Boolean) {
+        val callback = pendingSendDone
+        pendingSendDone = null
+        callback?.invoke(success)
+    }
     private val calibrationPrefs by lazy { getSharedPreferences("nexora_accessibility", MODE_PRIVATE) }
     @Volatile private var calibratedOffsetX = -1
     @Volatile private var calibratedOffsetY = -1
@@ -233,17 +240,22 @@ class NexoraAccessibilityService : AccessibilityService() {
             pendingFeedbackText = feedback
             pendingFeedbackSendAttempted = false
             lastFeedbackState = "FEEDBACK_COMPOSED: awaiting submission confirmation."
-            val sent = sendChatGPTMessage(feedback)
-            pendingFeedbackSendAttempted = sent
-            if (sent) {
-                lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
-                recordDiagnostic("[${c.id}] Feedback composed; awaiting composer-clear confirmation.")
-            } else {
-                lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
-                recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
+            sendChatGPTMessage(feedback) { sent ->
+                pendingFeedbackSendAttempted = sent
+                if (sent) {
+                    lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
+                    recordDiagnostic("[${c.id}] Feedback send verified; starting 5-second delivery check.")
+                    lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
+                    scheduleFeedbackTimeout(c.id)
+                } else {
+                    lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
+                    recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
+                    lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
+                    pendingFeedbackId = null
+                    pendingFeedbackText = null
+                    commandInFlight = false
+                }
             }
-            lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
-            scheduleFeedbackTimeout(c.id)
         }, 1400)
     }
 
