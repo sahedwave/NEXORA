@@ -366,15 +366,13 @@ class NexoraAccessibilityService : AccessibilityService() {
                 pendingManualCalibration = false
                 return@postDelayed
             }
-            val grownBounds = Rect()
-            findEditable(root)?.getBoundsInScreen(grownBounds)
-            if (grownBounds.isEmpty) {
-                lastSendDiagnostic = "Calibration not saved: refreshed composer bounds unavailable."
+            if (!calibrationReady || pendingCalibrationComposerBounds.isEmpty) {
+                lastSendDiagnostic = "Calibration not saved: post-layout composer bounds unavailable."
                 pendingManualCalibration = false
                 return@postDelayed
             }
-            calibratedOffsetX = grownBounds.right - buttonCenterX
-            calibratedOffsetY = grownBounds.bottom - buttonCenterY
+            calibratedOffsetX = pendingCalibrationComposerBounds.right - buttonCenterX
+            calibratedOffsetY = pendingCalibrationComposerBounds.bottom - buttonCenterY
             calibrationPrefs.edit().putInt("send_offset_x", calibratedOffsetX)
                 .putInt("send_offset_y", calibratedOffsetY).putBoolean("send_calibrated", true).apply()
             lastSendDiagnostic = "CALIBRATED: manual Send tap verified; saved composer-relative offset (${calibratedOffsetX}px, ${calibratedOffsetY}px)."
@@ -391,13 +389,13 @@ class NexoraAccessibilityService : AccessibilityService() {
             return false
         }
         val field = findEditable(root)
-        if (field?.text?.toString() != message) {
+        if (editableText(field) != message) {
             lastSendDiagnostic = "FAIL: composer text changed; calibrated tap cancelled."
             return false
         }
         val composer = Rect()
         field.getBoundsInScreen(composer)
-        if (composer.isEmpty || !calibrationPrefs.getBoolean("send_calibrated", false)) {
+        if (composer.isEmpty || !calibrationPrefs.contains("send_calibrated") || !calibrationPrefs.getBoolean("send_calibrated", false)) {
             lastSendDiagnostic = "FAIL: calibrated coordinates or composer bounds unavailable."
             return false
         }
@@ -471,38 +469,48 @@ class NexoraAccessibilityService : AccessibilityService() {
             return false
         }
         composerBoundsAtInsert.setEmpty()
-        field.getBoundsInScreen(composerBoundsAtInsert)
         pendingSendMessage = message
+        calibrationReady = false
 
-        // Let ChatGPT rebuild the send control after text entry.
-        SystemClock.sleep(500)
-        val fresh = rootInActiveWindow ?: run {
-            lastSendDiagnostic = "FAIL: window disappeared after text entry."
-            return false
-        }
-        if (fresh.packageName?.toString() != CHATGPT_PACKAGE) {
-            lastSendDiagnostic = "FAIL: foreground package changed after text entry to '${fresh.packageName}'."
-            return false
-        }
-        val refreshedComposer = findEditable(fresh)
-        if (refreshedComposer?.text?.toString() != message) {
-            lastSendDiagnostic = "FAIL: composer no longer contains exact message; send cancelled."
-            return false
-        }
-        val send = findSend(fresh)
-        if (send != null) {
-            val label = nodeLabel(send)
-            val id = send.viewIdResourceName
-            val clicked = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            lastSendDiagnostic = if (clicked) "OK: clicked Send node label='$label' id='$id'." else
-                "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
-            return clicked
-        }
-        if (calibratedOffsetX >= 0 && calibratedOffsetY >= 0) return dispatchCalibratedSend(fresh, message)
-
-        pendingManualCalibration = true
-        lastSendDiagnostic = "WAITING: text inserted. Tap Send manually once in ChatGPT; NEXORA will verify the composer cleared and save the relative point. Controls: ${describeClickableNodes(fresh)}"
-        return false
+        // Never block the main thread; let ChatGPT resize the composer, then reacquire
+        // the active accessibility root and record the post-layout composer bounds.
+        lastSendDiagnostic = "Text inserted; waiting 500 ms before rescanning ChatGPT."
+        handler.postDelayed({
+            val fresh = rootInActiveWindow
+            if (fresh == null || fresh.packageName?.toString() != CHATGPT_PACKAGE) {
+                lastSendDiagnostic = "FAIL: ChatGPT is not foreground after text entry."
+                return@postDelayed
+            }
+            val refreshedComposer = findEditable(fresh)
+            if (editableText(refreshedComposer) != message) {
+                lastSendDiagnostic = "FAIL: composer no longer contains exact message; send cancelled."
+                return@postDelayed
+            }
+            val grown = Rect()
+            refreshedComposer?.getBoundsInScreen(grown)
+            if (!grown.isEmpty) {
+                composerBoundsAtInsert.set(grown)
+                pendingCalibrationComposerBounds.set(grown)
+                calibrationReady = true
+            }
+            val send = findSend(fresh)
+            if (send != null) {
+                val label = nodeLabel(send)
+                val id = send.viewIdResourceName
+                val clicked = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                lastSendDiagnostic = if (clicked) "OK: clicked Send node label='$label' id='$id'." else
+                    "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
+                return@postDelayed
+            }
+            if (calibrationPrefs.contains("send_calibrated") &&
+                calibrationPrefs.getBoolean("send_calibrated", false)) {
+                dispatchCalibratedSend(fresh, message)
+                return@postDelayed
+            }
+            pendingManualCalibration = true
+            lastSendDiagnostic = "WAITING: text inserted. Tap Send manually once; NEXORA will save the button offset from the post-layout composer bounds. Controls: ${describeClickableNodes(fresh)}"
+        }, 500)
+        return true
     }
 
     private fun clickText(target: String): Boolean {
