@@ -40,7 +40,18 @@ class MainActivity : Activity() {
         btn("Save connection") { save(); show("Settings saved.") }
         btn("Enable Accessibility") { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connection successful.")); show("Apps Script response: $r") } }
-        btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connected.")); show("Relay response: $r") } }
+        label("ChatGPT command bridge")
+        btn("Start ChatGPT listener") {
+            show(NexoraAccessibilityService.instance?.startChatGPTListener() ?: "Enable NEXORA Accessibility first.")
+        }
+        btn("Stop ChatGPT listener") {
+            NexoraAccessibilityService.instance?.stopChatGPTListener()
+            show("ChatGPT listener stopped.")
+        }
+        btn("Reset ChatGPT session") {
+            getSharedPreferences("nexora", MODE_PRIVATE).edit().remove("chat_session").apply()
+            show("ChatGPT session reset. Start the listener again before the next command.")
+        }
         btn("Inspect browser") { show(NexoraAccessibilityService.instance?.lastExternalScreenText()?.let { it.first+"\n\n"+it.second } ?: "No browser captured. Open Chrome first.") }
         btn("Start live listener") { startListener() }
         btn("Stop listener") { listening.set(false); show("Stop requested.") }
@@ -51,6 +62,11 @@ class MainActivity : Activity() {
         status = TextView(this).apply { text="Ready. Deploy Apps Script, enter its /exec URL and pairing token, then test."; textSize=13f; setTextIsSelectable(true); setPadding(0,18,0,24) }
         body.addView(status)
         label("Keep the phone unlocked during live listening. Irreversible actions are blocked.")
+    }
+    override fun onResume() {
+        super.onResume()
+        val saved = getSharedPreferences("nexora", MODE_PRIVATE).getString("last_chat_status", null)
+        if (saved != null && ::status.isInitialized) status.text = saved
     }
     private fun save() { getSharedPreferences("nexora", MODE_PRIVATE).edit().putString("url",url.text.toString().trim()).putString("secret",secret.text.toString().trim()).apply() }
     private fun client(): RelayClient {
