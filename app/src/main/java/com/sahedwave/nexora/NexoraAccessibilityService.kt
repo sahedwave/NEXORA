@@ -41,6 +41,7 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        chatGPTCommandListener.restoreIfArmed()
     }
 
     fun startChatGPTListener(): String = chatGPTCommandListener.arm()
