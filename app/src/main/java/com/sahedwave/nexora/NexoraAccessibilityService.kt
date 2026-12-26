@@ -376,10 +376,21 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun captureManualSendCalibration(event: AccessibilityEvent) {
         if (pendingFeedbackId != null) pendingFeedbackSendAttempted = true
-        val source = event.source ?: return
+        val source = event.source
+        if (source == null) {
+            lastSendDiagnostic = "FAIL: manual Send tap had no accessibility source."
+            pendingManualCalibration = false
+            finishPendingSend(false)
+            return
+        }
         val clicked = Rect()
         source.getBoundsInScreen(clicked)
-        if (clicked.isEmpty || pendingSendMessage == null) return
+        if (clicked.isEmpty || pendingSendMessage == null) {
+            lastSendDiagnostic = "FAIL: manual Send tap could not be identified."
+            pendingManualCalibration = false
+            finishPendingSend(false)
+            return
+        }
         val buttonCenterX = clicked.centerX()
         val buttonCenterY = clicked.centerY()
         handler.postDelayed({
