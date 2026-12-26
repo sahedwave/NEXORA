@@ -2,6 +2,10 @@ package com.sahedwave.nexora
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -11,6 +15,15 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var activityVisible = false
+    private val statusRefresh = object : Runnable {
+        override fun run() {
+            if (!activityVisible) return
+            refreshStatus()
+            uiHandler.postDelayed(this, 700)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,9 +68,13 @@ class MainActivity : Activity() {
             val intent = packageManager.getLaunchIntentForPackage(NexoraAccessibilityService.CHROME_PACKAGE)
             if (intent != null) startActivity(intent) else show("Google Chrome is not installed.")
         }
-        addButton(body, "Refresh status") {
-            show(NexoraAccessibilityService.lastBridgeStatus + "\nSend diagnostic: " +
-                (NexoraAccessibilityService.instance?.lastSendDiagnostic ?: "Service not connected."))
+        addButton(body, "Refresh status") { refreshStatus() }
+        addButton(body, "Copy diagnostics") {
+            val snapshot = NexoraAccessibilityService.instance?.diagnosticSnapshot()
+                ?: "Accessibility service is not connected.\\n${NexoraAccessibilityService.lastBridgeStatus}"
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("NEXORA diagnostics", snapshot))
+            show("Diagnostics copied. Paste them into this chat.")
         }
 
         status = TextView(this).apply {
@@ -79,6 +96,30 @@ class MainActivity : Activity() {
             text = title
             setOnClickListener { action() }
         }, ViewGroup.LayoutParams(-1, -2))
+    }
+
+    private fun refreshStatus() {
+        val service = NexoraAccessibilityService.instance
+        status.text = "Status: " + (service?.diagnosticSnapshot()
+            ?: NexoraAccessibilityService.lastBridgeStatus)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityVisible = true
+        uiHandler.removeCallbacks(statusRefresh)
+        uiHandler.post(statusRefresh)
+    }
+
+    override fun onPause() {
+        activityVisible = false
+        uiHandler.removeCallbacks(statusRefresh)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun show(message: String) {
