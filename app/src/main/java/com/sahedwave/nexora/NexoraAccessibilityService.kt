@@ -480,45 +480,52 @@ class NexoraAccessibilityService : AccessibilityService() {
         return rows.joinToString(" || ").ifBlank { "No visible clickable/focusable nodes exposed." }
     }
 
-    private fun sendChatGPTMessage(message: String): Boolean {
-        lastSendDiagnostic = "send attempt: messageChars=${message.length}"
+    private fun sendChatGPTMessage(message: String, done: (Boolean) -> Unit) {
+        lastSendDiagnostic = "send attempt: messageChars=\${message.length}"
         pendingManualCalibration = false
-        val root = rootInActiveWindow ?: run {
+        pendingSendDone = done
+        val root = rootInActiveWindow
+        if (root == null) {
             lastSendDiagnostic = "FAIL: active accessibility window is null."
-            return false
+            finishPendingSend(false)
+            return
         }
         if (root.packageName?.toString() != CHATGPT_PACKAGE) {
-            lastSendDiagnostic = "FAIL: active package='${root.packageName}', expected ChatGPT."
-            return false
+            lastSendDiagnostic = "FAIL: active package='\${root.packageName}', expected ChatGPT."
+            finishPendingSend(false)
+            return
         }
-        val field = findEditable(root) ?: run {
-            lastSendDiagnostic = "FAIL: no visible enabled editable field. Controls: ${describeClickableNodes(root)}"
-            return false
+        val field = findEditable(root)
+        if (field == null) {
+            lastSendDiagnostic = "FAIL: no visible enabled editable field. Controls: \${describeClickableNodes(root)}"
+            finishPendingSend(false)
+            return
         }
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
         }
         field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            lastSendDiagnostic = "FAIL: ACTION_SET_TEXT=false; composer class='${field.className}' id='${field.viewIdResourceName}'."
-            return false
+            lastSendDiagnostic = "FAIL: ACTION_SET_TEXT=false; composer class='\${field.className}' id='\${field.viewIdResourceName}'."
+            finishPendingSend(false)
+            return
         }
         composerBoundsAtInsert.setEmpty()
         pendingSendMessage = message
         calibrationReady = false
 
-        // Never block the main thread; let ChatGPT resize the composer, then reacquire
-        // the active accessibility root and record the post-layout composer bounds.
         lastSendDiagnostic = "Text inserted; waiting 500 ms before rescanning ChatGPT."
         handler.postDelayed({
             val fresh = rootInActiveWindow
             if (fresh == null || fresh.packageName?.toString() != CHATGPT_PACKAGE) {
                 lastSendDiagnostic = "FAIL: ChatGPT is not foreground after text entry."
+                finishPendingSend(false)
                 return@postDelayed
             }
             val refreshedComposer = findEditable(fresh)
             if (editableText(refreshedComposer) != message) {
                 lastSendDiagnostic = "FAIL: composer no longer contains exact message; send cancelled."
+                finishPendingSend(false)
                 return@postDelayed
             }
             val grown = Rect()
@@ -532,23 +539,102 @@ class NexoraAccessibilityService : AccessibilityService() {
             if (send != null) {
                 val label = nodeLabel(send)
                 val id = send.viewIdResourceName
-                val clicked = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                lastSendDiagnostic = if (clicked) "OK: clicked Send node label='$label' id='$id'." else
-                    "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
-                if (clicked) pendingSendMessage = null
+                if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    lastSendDiagnostic = "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
+                    finishPendingSend(false)
+                    return@postDelayed
+                }
+                lastSendDiagnostic = "Send node clicked; verifying composer clear."
+                handler.postDelayed({
+                    val after = rootInActiveWindow
+                    val cleared = after?.packageName?.toString() == CHATGPT_PACKAGE &&
+                        editableText(findEditable(after)).isBlank()
+                    if (cleared) {
+                        pendingSendMessage = null
+                        lastSendDiagnostic = "OK: Send node clicked and composer cleared."
+                        finishPendingSend(true)
+                    } else {
+                        lastSendDiagnostic = "FAIL: Send node clicked but composer did not clear; no retry performed."
+                        finishPendingSend(false)
+                    }
+                }, 700)
                 return@postDelayed
             }
             if (calibrationPrefs.contains("send_calibrated") &&
                 calibrationPrefs.getBoolean("send_calibrated", false)) {
-                dispatchCalibratedSend(fresh, message)
+                dispatchCalibratedSend(fresh, message) { success -> finishPendingSend(success) }
                 return@postDelayed
             }
             pendingManualCalibration = true
-            lastSendDiagnostic = "WAITING: text inserted. Tap Send manually once; NEXORA will save the button offset from the post-layout composer bounds. Controls: ${describeClickableNodes(fresh)}"
+            lastSendDiagnostic = "WAITING: text inserted. Tap Send manually once to calibrate; send result is pending manual verification. Controls: \${describeClickableNodes(fresh)}"
         }, 500)
-        return true
     }
 
+    private fun dispatchCalibratedSend(
+        root: AccessibilityNodeInfo,
+        message: String,
+        done: (Boolean) -> Unit
+    ) {
+        if (root.packageName?.toString() != CHATGPT_PACKAGE) {
+            lastSendDiagnostic = "FAIL: foreground app changed before calibrated tap."
+            done(false)
+            return
+        }
+        val field = findEditable(root)
+        if (field == null) {
+            lastSendDiagnostic = "FAIL: composer unavailable before calibrated tap."
+            done(false)
+            return
+        }
+        if (editableText(field) != message) {
+            lastSendDiagnostic = "FAIL: composer text changed; calibrated tap cancelled."
+            done(false)
+            return
+        }
+        val composer = Rect()
+        field.getBoundsInScreen(composer)
+        if (composer.isEmpty || !calibrationPrefs.contains("send_calibrated") ||
+            !calibrationPrefs.getBoolean("send_calibrated", false)) {
+            lastSendDiagnostic = "FAIL: calibrated coordinates or composer bounds unavailable."
+            done(false)
+            return
+        }
+        val x = composer.right - calibratedOffsetX
+        val y = composer.bottom - calibratedOffsetY
+        val metrics = resources.displayMetrics
+        if (x < 0 || y < 0 || x >= metrics.widthPixels || y >= metrics.heightPixels) {
+            lastSendDiagnostic = "FAIL: calibrated point falls outside screen; tap cancelled."
+            done(false)
+            return
+        }
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 80)).build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                handler.postDelayed({
+                    val after = rootInActiveWindow
+                    val cleared = after?.packageName?.toString() == CHATGPT_PACKAGE &&
+                        editableText(findEditable(after)).isBlank()
+                    if (cleared) {
+                        pendingSendMessage = null
+                        lastSendDiagnostic = "OK: calibrated Send gesture completed and composer cleared."
+                        done(true)
+                    } else {
+                        lastSendDiagnostic = "FAIL: gesture completed but composer still contains text; no retry performed."
+                        done(false)
+                    }
+                }, 700)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                lastSendDiagnostic = "FAIL: calibrated gesture cancelled; no retry performed."
+                done(false)
+            }
+        }, handler)
+        lastSendDiagnostic = if (accepted) "Calibrated gesture dispatched; verifying composer." else
+            "FAIL: Android rejected calibrated gesture."
+        if (!accepted) done(false)
+    }
     private fun clickText(target: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(target)
