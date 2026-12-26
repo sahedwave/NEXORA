@@ -33,6 +33,23 @@ The API checks the secret token. The dashboard also requires it. Rotate the toke
 ## Operator console
 Open the deployment URL with ?view=dashboard appended. Enter the same token, start the Android live listener, then queue an inspect command or open_url https://example.com. Wait for command status to become complete.
 
+## Direct ChatGPT command listener (new)
+
+The Android accessibility service can now watch the **ChatGPT Android app** for fresh assistant messages beginning with `NEXORA_RESULT:`. This is a local accessibility bridge; it does not use the Apps Script cloud queue.
+
+1. Install the APK built from the `feat/chatgpt-command-listener` branch.
+2. Enable **NEXORA Browser Control** under Android Accessibility settings.
+3. Open NEXORA and tap **Start ChatGPT listener**.
+4. Switch to the ChatGPT Android app. The first visible conversation scan is a baseline; old commands are ignored.
+5. Ask ChatGPT to perform a browser task. A newly displayed `NEXORA_RESULT:` command is parsed and executed in Chrome.
+6. NEXORA switches back to ChatGPT and attempts to enter/send `NEXORA_FEEDBACK:` automatically. If automatic entry fails, the diagnostic is saved in NEXORA's status.
+
+Use **Stop ChatGPT listener** to stop monitoring. Use **Reset ChatGPT session** before using a different session value. The listener pins the first accepted session and rejects mismatches.
+
+Supported direct actions: `open_url`, `click_text`, `type_text`, `press_enter` (Android 11+), `scroll`, `back`, and `inspect`. Direct `open_url` is intentionally restricted to HTTPS origin homepages. Consequential click labels are blocked.
+
+**Important limitations:** this listener currently targets the native ChatGPT Android package (`com.openai.chatgpt`), not ChatGPT in Chrome. It requires the phone to remain unlocked and NEXORA Accessibility to remain enabled. Android/ChatGPT accessibility-tree changes can affect message detection and feedback entry; verify on-device before relying on it. Arm the listener before requesting a command so the baseline is established before the assistant responds. Accessibility access can expose visible ChatGPT content to NEXORA; enable it only if you are comfortable granting that access.
+
 ## CLI
 - open https://example.com
 - click Login
