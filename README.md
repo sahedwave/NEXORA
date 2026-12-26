@@ -61,3 +61,14 @@ Supported direct actions: `open_url`, `click_text`, `type_text`, `press_enter` (
 ## Safety and limitations
 The app blocks common final-action labels (Publish, Post, Send, Submit, Delete, Pay, Purchase, Confirm, Place order, Transfer, Share). This text-based guard is not comprehensive. Never use it with passwords, OTPs, banking information, private messages, or other sensitive content. Review actions manually.
 Apps Script uses request/response polling rather than a persistent WebSocket. Android polls every two seconds and retries transient listener/relay errors with bounded backoff. A delivered command is made available again if it has not been acknowledged within 30 seconds; this is at-least-once delivery, so a command whose action succeeded but whose result upload failed may execute again. Apps Script quotas, Android battery management, and network conditions affect availability. Keep the phone unlocked during tests.
+
+
+### ChatGPT listener lifecycle
+
+- The ChatGPT bridge is explicitly armed from the NEXORA screen and remains armed across Android AccessibilityService recreation.
+- On service reconnection, the bridge starts a new screen baseline before accepting commands. Existing visible command blocks are not replayed.
+- While armed, it polls the active accessibility window once per second as well as responding to ChatGPT accessibility events. This covers coalesced or missed events and delayed assistant rendering.
+- Stop clears the persisted armed state. Android service destruction does not count as a user stop; a replacement service may resume the bridge.
+- Commands are serialized and deduplicated by command ID. If Android kills the process while a command is executing, that command is not automatically replayed; this intentionally avoids accidentally repeating a browser action.
+- Stopping prevents queued commands and feedback from starting. An accessibility action already in progress may not be cancellable by Android.
+- The bridge only scans while the native ChatGPT app is the active accessibility window. Keep ChatGPT open after arming so the baseline can be captured; switch to Chrome only as part of command execution.
