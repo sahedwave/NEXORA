@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         }
         addButton(body, "Refresh status") {
             show(NexoraAccessibilityService.lastBridgeStatus + "\nSend diagnostic: " +
-                NexoraAccessibilityService.lastSendDiagnostic)
+                (NexoraAccessibilityService.instance?.lastSendDiagnostic ?: "Service not connected."))
         }
 
         status = TextView(this).apply {
