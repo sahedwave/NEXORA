@@ -180,7 +180,9 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun returnFeedback(c: Command, ok: Boolean, message: String, page: String) {
-        lastBridgeStatus = if (ok) "Executed ${c.action}; returning browser state to GPT." else "Action failed: $message"
+        lastCommandState = if (ok) "ACTION_SUCCESS" else "ACTION_FAILED"
+        recordDiagnostic("[${c.id}] ${lastCommandState}: $message")
+        lastBridgeStatus = "[${c.id}] ${lastCommandState}: $message"
         if (!bridgeEnabled) { commandInFlight = false; return }
         openPackage(CHATGPT_PACKAGE)
         handler.postDelayed({
@@ -189,18 +191,69 @@ class NexoraAccessibilityService : AccessibilityService() {
                 .put("id", c.id).put("ok", ok).put("message", message)
                 .put("browser", "Chrome").put("page", page.take(9000)).toString() +
                 "\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
+            pendingFeedbackId = c.id
+            pendingFeedbackText = feedback
+            lastFeedbackState = "FEEDBACK_COMPOSED: awaiting submission confirmation."
             val sent = sendChatGPTMessage(feedback)
             if (sent) {
                 lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
-                recordDiagnostic("[${c.id}] Feedback entered; waiting up to 5 seconds for composer-clear confirmation.")
+                recordDiagnostic("[${c.id}] Feedback composed; awaiting composer-clear confirmation.")
             } else {
                 lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
                 recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
             }
             lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
             scheduleFeedbackTimeout(c.id)
-            if (!sent && pendingManualCalibration.not()) commandInFlight = false
         }, 1400)
+    }
+
+    private fun recordDiagnostic(line: String) {
+        synchronized(executionLog) {
+            executionLog.add("${System.currentTimeMillis()}: $line")
+            while (executionLog.size > 80) executionLog.removeAt(0)
+        }
+    }
+
+    fun diagnosticSnapshot(): String {
+        val history = synchronized(executionLog) { executionLog.joinToString("\n") }
+        return "Last command: $lastCommandId\nCommand state: $lastCommandState\nFeedback state: $lastFeedbackState\nBridge: $lastBridgeStatus\nSend: $lastSendDiagnostic\n\nExecution log:\n$history"
+    }
+
+    private fun markFeedbackDelivered(id: String) {
+        if (pendingFeedbackId != id) return
+        lastFeedbackState = "FEEDBACK_DELIVERED"
+        lastBridgeStatus = "[$id] FEEDBACK_DELIVERED: ChatGPT composer cleared."
+        recordDiagnostic("[$id] FEEDBACK_DELIVERED: composer cleared in ChatGPT.")
+        pendingFeedbackId = null
+        pendingFeedbackText = null
+        commandInFlight = false
+    }
+
+    private val verifyFeedbackDelivery = Runnable {
+        val id = pendingFeedbackId ?: return@Runnable
+        val root = rootInActiveWindow ?: return@Runnable
+        if (root.packageName?.toString() != CHATGPT_PACKAGE) return@Runnable
+        val composer = findEditable(root)?.text?.toString().orEmpty()
+        if (composer.isBlank()) markFeedbackDelivered(id)
+    }
+
+    private fun scheduleFeedbackTimeout(id: String) {
+        handler.postDelayed({
+            if (pendingFeedbackId != id) return@postDelayed
+            val root = rootInActiveWindow
+            val composer = if (root?.packageName?.toString() == CHATGPT_PACKAGE)
+                findEditable(root)?.text?.toString().orEmpty() else null
+            if (composer != null && composer.isBlank()) {
+                markFeedbackDelivered(id)
+            } else {
+                lastFeedbackState = "FEEDBACK_TIMEOUT: no composer-clear confirmation within 5 seconds."
+                lastBridgeStatus = "[$id] $lastFeedbackState"
+                recordDiagnostic("[$id] $lastFeedbackState; manual inspection required; no resend attempted.")
+                pendingFeedbackId = null
+                pendingFeedbackText = null
+                commandInFlight = false
+            }
+        }, 5000)
     }
 
     private fun collectText(root: AccessibilityNodeInfo): String {
