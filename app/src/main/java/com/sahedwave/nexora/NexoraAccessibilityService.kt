@@ -115,9 +115,10 @@ class NexoraAccessibilityService : AccessibilityService() {
         }
         if (end < 0) return null
         return try {
-            val j = JSONObject(text.substring(open, end + 1))
             val raw = text.substring(open, end + 1)
-            if (raw.contains("'")) return null
+            if (!raw.trimStart().startsWith("{\"id\"") || !raw.contains("\"session\"") ||
+                !raw.contains("\"action\"") || !raw.contains("\"value\"") || raw.contains("'")) return null
+            val j = JSONObject(raw)
             Command(j.optString("id"), j.optString("action").lowercase(), j.optString("value"), j.optString("session"))
         } catch (_: Exception) { null }
     }
@@ -294,11 +295,10 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun isConsequentialLabel(label: String): Boolean {
         val normalized = label.lowercase().replace(Regex("[^a-z0-9 ]"), " ").trim()
-        val blocked = listOf("buy", "buy now", "purchase", "order", "order now", "place order",
-            "checkout", "proceed to checkout", "pay", "pay now", "payment", "transfer",
-            "send", "submit", "post", "publish", "share", "delete", "remove", "confirm",
-            "subscribe", "start free trial", "book now", "reserve", "donate", "upgrade")
-        return blocked.any { normalized == it || normalized.startsWith("$it ") || normalized.endsWith(" $it") }
+        val actionWords = listOf("buy", "purchase", "order", "checkout", "pay", "payment",
+            "transfer", "send", "submit", "post", "publish", "share", "delete", "remove",
+            "confirm", "subscribe", "reserve", "book", "donate", "upgrade", "cart", "basket")
+        return actionWords.any { Regex("\\\\b" + it + "\\\\b").containsMatchIn(normalized) }
     }
 
     private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -355,7 +355,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                 pendingManualCalibration = false
                 return@postDelayed
             }
-            val remaining = findEditable(root)?.text?.toString().orEmpty()
+            val remaining = editableText(findEditable(root))
             if (remaining.isNotBlank()) {
                 lastSendDiagnostic = "Calibration not saved: composer still contains text; no retry performed."
                 pendingManualCalibration = false
