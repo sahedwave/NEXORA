@@ -378,7 +378,14 @@ class NexoraAccessibilityService : AccessibilityService() {
             "transfer", "send", "submit", "post", "publish", "share", "delete", "remove",
             "confirm", "subscribe", "reserve", "book", "donate", "upgrade", "cart", "basket",
             "পেমেন্ট", "কিনুন", "অর্ডার", "পাঠান", "জমা", "মুছুন", "নিশ্চিত", "বুক", "শেয়ার",
-            "شراء", "دفع", "تحويل", "حذف", "إرسال", "تأكيد")
+            "شراء", "دفع", "تحويل", "حذف", "إرسال", "تأكيد",
+            "acheter", "payer", "commander", "supprimer", "envoyer",
+            "comprar", "pagar", "pedido", "eliminar", "enviar",
+            "kaufen", "bezahlen", "bestellen", "löschen", "senden",
+            "खरीदें", "भुगतान", "आदेश", "हटाएं", "भेजें",
+            "购买", "付款", "支付", "下单", "删除", "发送",
+            "購入", "支払", "注文", "削除", "送信",
+            "구매", "결제", "주문", "삭제", "전송")
         return actionWords.any { normalized.contains(it) }
     }
 
@@ -732,7 +739,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     private fun typeText(value: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val node = findFocusedEditable(root) ?: return false
-        if (isSensitiveField(node)) return false
+        if (isSensitiveField(node) || isChromeAddressBar(node, root)) return false
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
