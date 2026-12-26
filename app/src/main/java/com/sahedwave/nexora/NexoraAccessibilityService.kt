@@ -227,7 +227,9 @@ class NexoraAccessibilityService : AccessibilityService() {
                     "press_enter" -> {
                         val active = rootInActiveWindow ?: throw IllegalStateException("No active window.")
                         val target = findFocusedEditable(active) ?: throw IllegalStateException("No focused editable field.")
-                        require(!isSensitiveField(target) && !isChromeAddressBar(target, active)) { "Safety block: Enter is blocked in sensitive fields and the Chrome address bar." }
+                        require(!isSensitiveField(target) && !isChromeAddressBar(target, active) && isSearchField(target)) {
+                            "Safety block: Enter is allowed only in a clearly identified search field, not arbitrary forms."
+                        }
                         ok = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                         message = "Pressed Enter in the focused non-sensitive field."
                     }
@@ -407,6 +409,12 @@ class NexoraAccessibilityService : AccessibilityService() {
         return terms.any { labels.contains(it) }
     }
 
+    private fun isSearchField(node: AccessibilityNodeInfo): Boolean {
+        val labels = listOf(node.text?.toString(), node.contentDescription?.toString(), node.hintText?.toString(),
+            node.viewIdResourceName).filterNot { it.isNullOrBlank() }.joinToString(" ").lowercase()
+        return listOf("search", "query", "অনুসন্ধান", "খুঁজুন").any { labels.contains(it) }
+    }
+
     private fun isChromeAddressBar(node: AccessibilityNodeInfo, root: AccessibilityNodeInfo): Boolean {
         if (root.packageName?.toString() != CHROME_PACKAGE) return false
         val id = node.viewIdResourceName.orEmpty().lowercase()
@@ -417,11 +425,10 @@ class NexoraAccessibilityService : AccessibilityService() {
     private fun isSafeNavigationUrl(raw: String): Boolean {
         val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return false }
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) return false
-        val actionTerms = listOf("checkout", "purchase", "buy", "payment", "pay", "transfer", "delete",
-            "remove", "unsubscribe", "cancel", "confirm", "submit", "order", "booking", "reserve",
-            "donate", "logout", "signout", "send")
-        val pathAndQuery = (uri.path.orEmpty() + " " + uri.query.orEmpty()).lowercase()
-        return actionTerms.none { Regex("(^|[^a-z])" + it + "([^a-z]|$)").containsMatchIn(pathAndQuery) }
+        // Direct navigation is limited to an origin homepage. Arbitrary paths and
+        // query strings can encode state-changing GET endpoints and are rejected.
+        return (uri.path.isNullOrBlank() || uri.path == "/") && uri.encodedQuery.isNullOrBlank() &&
+            uri.encodedFragment.isNullOrBlank()
     }
 
     private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
