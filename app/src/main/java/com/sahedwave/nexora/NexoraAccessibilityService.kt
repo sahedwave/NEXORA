@@ -106,8 +106,8 @@ class NexoraAccessibilityService : AccessibilityService() {
     private val heartbeat = object : Runnable {
         override fun run() {
             if (!bridgeEnabled) return
-            inspectGPT.run()
-            handler.postDelayed(this, 1500)
+            if (rootInActiveWindow?.packageName?.toString() == CHATGPT_PACKAGE) inspectGPT.run()
+            handler.postDelayed(this, 4000)
         }
     }
 
@@ -217,6 +217,9 @@ class NexoraAccessibilityService : AccessibilityService() {
             var ok = false
             var message = ""
             try {
+                check(rootInActiveWindow?.packageName?.toString() == CHROME_PACKAGE) {
+                    "Chrome is not in the foreground."
+                }
                 when (c.action) {
                     "open_url" -> {
                         require(isSafeNavigationUrl(c.value)) { "Navigation blocked: URL is malformed or resembles a consequential action endpoint." }
@@ -273,32 +276,53 @@ class NexoraAccessibilityService : AccessibilityService() {
         recordDiagnostic("[${c.id}] ${lastCommandState}: $message")
         lastBridgeStatus = "[${c.id}] ${lastCommandState}: $message"
         if (!bridgeEnabled) { commandInFlight = false; return }
+        val feedback = "NEXORA_FEEDBACK: " + JSONObject()
+            .put("id", c.id).put("ok", ok).put("message", message)
+            .put("browser", "Chrome").put("page", page.take(9000)).toString() +
+            "\\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
         openPackage(CHATGPT_PACKAGE)
         handler.postDelayed({
-            if (!bridgeEnabled || generation != bridgeGeneration) { commandInFlight = false; return@postDelayed }
-            val feedback = "NEXORA_FEEDBACK: " + JSONObject()
-                .put("id", c.id).put("ok", ok).put("message", message)
-                .put("browser", "Chrome").put("page", page.take(9000)).toString() +
-                "\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
-            pendingFeedbackId = c.id
-            pendingFeedbackText = feedback
-            pendingFeedbackSendAttempted = false
-            lastFeedbackState = "FEEDBACK_COMPOSED: awaiting submission confirmation."
-            sendChatGPTMessage(feedback) { sent ->
-                if (generation != bridgeGeneration || pendingFeedbackId != c.id) return@sendChatGPTMessage
-                pendingFeedbackSendAttempted = sent
-                if (sent) {
-                    markFeedbackDelivered(c.id)
-                } else {
-                    lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
-                    recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
-                    lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
-                    pendingFeedbackId = null
-                    pendingFeedbackText = null
-                    commandInFlight = false
-                }
+            deliverFeedbackWhenChatGPTReady(c, feedback, generation, 0)
+        }, 500)
+    }
+
+    private fun deliverFeedbackWhenChatGPTReady(c: Command, feedback: String, generation: Long, attempt: Int) {
+        if (!bridgeEnabled || generation != bridgeGeneration) return
+        val root = rootInActiveWindow
+        val composer = if (root?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(root) else null
+        val ready = composer != null && composer.isVisibleToUser && editableText(composer).isBlank()
+        if (!ready) {
+            if (attempt >= 16) {
+                lastFeedbackState = if (root?.packageName?.toString() != CHATGPT_PACKAGE)
+                    "FEEDBACK_NOT_SENT: ChatGPT did not become foreground."
+                else "FEEDBACK_NOT_SENT: ChatGPT composer unavailable or contains an existing draft; draft preserved."
+                recordDiagnostic("[${c.id}] ${lastFeedbackState}; no Send action was attempted.")
+                lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
+                commandInFlight = false
+                return
             }
-        }, 1400)
+            if (root?.packageName?.toString() != CHATGPT_PACKAGE && attempt % 4 == 0) openPackage(CHATGPT_PACKAGE)
+            handler.postDelayed({ deliverFeedbackWhenChatGPTReady(c, feedback, generation, attempt + 1) }, 500)
+            return
+        }
+        pendingFeedbackId = c.id
+        pendingFeedbackText = feedback
+        pendingFeedbackSendAttempted = false
+        lastFeedbackState = "FEEDBACK_COMPOSED: ChatGPT ready; submitting."
+        sendChatGPTMessage(feedback) { sent ->
+            if (generation != bridgeGeneration || pendingFeedbackId != c.id) return@sendChatGPTMessage
+            pendingFeedbackSendAttempted = sent
+            if (sent) {
+                markFeedbackDelivered(c.id)
+            } else {
+                lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
+                recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
+                lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
+                pendingFeedbackId = null
+                pendingFeedbackText = null
+                commandInFlight = false
+            }
+        }
     }
 
     private fun recordDiagnostic(line: String) {
@@ -563,7 +587,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         }, 650)
     }
 
-    private fun dispatchCalibratedSend(
+${verifyHelper}    private fun dispatchCalibratedSend(
         root: AccessibilityNodeInfo,
         message: String,
         done: (Boolean) -> Unit
@@ -600,24 +624,29 @@ class NexoraAccessibilityService : AccessibilityService() {
             done(false)
             return
         }
+        val sendControl = findSend(root)
+        val sendBounds = Rect()
+        sendControl?.getBoundsInScreen(sendBounds)
+        if (sendControl == null || !sendBounds.contains(x, y)) {
+            lastSendDiagnostic = "FAIL: calibrated point does not match a visible Send control; possible Stop button or changed layout. Tap cancelled."
+            done(false)
+            return
+        }
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 80)).build()
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                handler.postDelayed({
-                    val after = rootInActiveWindow
-                    val afterField = if (after?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(after) else null
-                    val cleared = afterField != null && afterField.isVisibleToUser && editableText(afterField).isBlank()
+                verifyComposerCleared { cleared ->
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: calibrated Send gesture completed and composer cleared."
                         done(true)
                     } else {
-                        lastSendDiagnostic = "FAIL: gesture completed but composer still contains text; no retry performed."
+                        lastSendDiagnostic = "FAIL: composer did not clear after repeated checks; no second tap performed."
                         done(false)
                     }
-                }, 700)
+                }
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 lastSendDiagnostic = "FAIL: calibrated gesture cancelled; no retry performed."
@@ -660,6 +689,11 @@ class NexoraAccessibilityService : AccessibilityService() {
         val field = findEditable(root)
         if (field == null) {
             lastSendDiagnostic = "FAIL: no visible enabled editable field. Controls: ${describeClickableNodes(root)}"
+            finishPendingSend(false)
+            return
+        }
+        if (editableText(field).isNotBlank()) {
+            lastSendDiagnostic = "FAIL: ChatGPT composer already contains text; existing draft preserved."
             finishPendingSend(false)
             return
         }
@@ -707,19 +741,16 @@ class NexoraAccessibilityService : AccessibilityService() {
                     return@postDelayed
                 }
                 lastSendDiagnostic = "Send node clicked; verifying composer clear."
-                handler.postDelayed({
-                    val after = rootInActiveWindow
-                    val afterField = if (after?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(after) else null
-                    val cleared = afterField != null && afterField.isVisibleToUser && editableText(afterField).isBlank()
+                verifyComposerCleared { cleared ->
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: Send node clicked and composer cleared."
                         finishPendingSend(true)
                     } else {
-                        lastSendDiagnostic = "FAIL: Send node clicked but composer did not clear; no retry performed."
+                        lastSendDiagnostic = "FAIL: Send clicked but composer did not clear after repeated checks; no second tap performed."
                         finishPendingSend(false)
                     }
-                }, 700)
+                }
                 return@postDelayed
             }
             if (calibrationPrefs.contains("send_calibrated") &&
@@ -810,7 +841,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun goBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
-    override fun onInterrupt() { stopBridge() }
+    override fun onInterrupt() {}
     override fun onDestroy() {
         stopBridge()
         if (instance === this) instance = null
