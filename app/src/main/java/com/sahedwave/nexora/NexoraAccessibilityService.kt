@@ -467,22 +467,13 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun captureManualSendCalibration(event: AccessibilityEvent) {
-        if (pendingFeedbackId != null) pendingFeedbackSendAttempted = true
-        val source = event.source
-        if (source == null) {
-            lastSendDiagnostic = "FAIL: manual Send tap had no accessibility source."
-            pendingManualCalibration = false
-            finishPendingSend(false)
-            return
-        }
+        val source = event.source ?: return
         val clicked = Rect()
         source.getBoundsInScreen(clicked)
-        if (clicked.isEmpty || pendingSendMessage == null || !isSendAreaTap(clicked)) {
-            lastSendDiagnostic = "FAIL: manual Send tap could not be identified."
-            pendingManualCalibration = false
-            finishPendingSend(false)
-            return
-        }
+        // Ignore ordinary ChatGPT clicks. Only a click inside the composer Send zone
+        // can begin calibration; unrelated taps leave the pending setup untouched.
+        if (clicked.isEmpty || pendingSendMessage == null || !isSendAreaTap(clicked)) return
+        if (pendingFeedbackId != null) pendingFeedbackSendAttempted = true
         val buttonCenterX = clicked.centerX()
         val buttonCenterY = clicked.centerY()
         val calibrationGeneration = bridgeGeneration
