@@ -170,9 +170,17 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (n.isVisibleToUser && n.isEditable && n.isEnabled) return n
-        for (i in 0 until n.childCount) findEditable(n.getChild(i) ?: continue)?.let { return it }
-        return null
+        fun findFocused(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.isVisibleToUser && node.isEditable && node.isEnabled && node.isFocused) return node
+            for (i in 0 until node.childCount) findFocused(node.getChild(i) ?: continue)?.let { return it }
+            return null
+        }
+        fun findAny(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (node.isVisibleToUser && node.isEditable && node.isEnabled) return node
+            for (i in 0 until node.childCount) findAny(node.getChild(i) ?: continue)?.let { return it }
+            return null
+        }
+        return findFocused(n) ?: findAny(n)
     }
 
     private fun findSend(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
