@@ -1,121 +1,128 @@
 package com.sahedwave.nexora
 
 import android.app.Activity
+import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.view.ViewGroup
-import android.widget.*
-import org.json.JSONObject
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 
 class MainActivity : Activity() {
-    private val worker = Executors.newSingleThreadExecutor()
-    private val listening = AtomicBoolean(false)
-    private lateinit var url: EditText
-    private lateinit var secret: EditText
-    private lateinit var command: EditText
     private lateinit var status: TextView
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var activityVisible = false
+    private val statusRefresh = object : Runnable {
+        override fun run() {
+            if (!activityVisible) return
+            refreshStatus()
+            uiHandler.postDelayed(this, 700)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val p = getSharedPreferences("nexora", MODE_PRIVATE)
-        val root = LinearLayout(this).apply { orientation = 1; setPadding(22, 18, 22, 18) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 20, 24, 20)
+        }
         val scroll = ScrollView(this)
-        val body = LinearLayout(this).apply { orientation = 1 }
-        scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); setContentView(root)
-        fun label(s: String) { body.addView(TextView(this).apply { text=s; textSize=14f; setPadding(0,10,0,4) }) }
-        fun btn(s: String, f: () -> Unit) { body.addView(Button(this).apply { text=s; setOnClickListener { f() } }) }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
 
-        label("NEXORA · Cloud Browser CLI")
-        label("Apps Script Web App URL")
-        url = EditText(this).apply { hint="https://script.google.com/macros/s/…/exec"; setSingleLine(); setText(p.getString("url","")) }
-        body.addView(url, ViewGroup.LayoutParams(-1,-2))
-        label("Pairing token")
-        secret = EditText(this).apply {
-            hint="NEXORA_TOKEN"; setSingleLine()
-            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(p.getString("secret",""))
+        body.addView(TextView(this).apply {
+            text = "NEXORA · Local GPT → Chrome"
+            textSize = 22f
+            setPadding(0, 0, 0, 12)
+        })
+        body.addView(TextView(this).apply {
+            text = "GPT runs in the official ChatGPT Android app. NEXORA reads its NEXORA_RESULT commands, executes them in Chrome, then sends the resulting page state back into the same conversation. No API key, cloud relay, or paid hosting is used."
+            textSize = 15f
+            setPadding(0, 0, 0, 16)
+        })
+
+        addButton(body, "1 · Enable NEXORA Accessibility") {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        body.addView(secret, ViewGroup.LayoutParams(-1,-2))
-        btn("Save connection") { save(); show("Settings saved.") }
-        btn("Enable Accessibility") { startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connection successful.")); show("Apps Script response: $r") } }
-        btn("Test cloud connection") { async { val r=client().post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName","connection-test").put("text","Relay connected.")); show("Relay response: $r") } }
-        btn("Inspect browser") { show(NexoraAccessibilityService.instance?.lastExternalScreenText()?.let { it.first+"\n\n"+it.second } ?: "No browser captured. Open Chrome first.") }
-        btn("Start live listener") { startListener() }
-        btn("Stop listener") { listening.set(false); show("Stop requested.") }
-        label("Manual CLI")
-        command = EditText(this).apply { hint="open https://example.com | click Login | type hello | scroll down | back | inspect"; setSingleLine(false); minLines=2 }
-        body.addView(command, ViewGroup.LayoutParams(-1,-2))
-        btn("Execute CLI command") { async { runLine(command.text.toString()) } }
-        status = TextView(this).apply { text="Ready. Deploy Apps Script, enter its /exec URL and pairing token, then test."; textSize=13f; setTextIsSelectable(true); setPadding(0,18,0,24) }
+        addButton(body, "2 · Start GPT ↔ Chrome bridge") {
+            val service = NexoraAccessibilityService.instance
+            if (service == null) {
+                show("Accessibility is not enabled yet. Enable NEXORA, return here, then tap Start.")
+            } else {
+                service.startBridge()
+                show(NexoraAccessibilityService.lastBridgeStatus)
+            }
+        }
+        addButton(body, "Stop bridge") {
+            NexoraAccessibilityService.instance?.stopBridge()
+            show(NexoraAccessibilityService.lastBridgeStatus)
+        }
+        addButton(body, "Open Chrome") {
+            val intent = packageManager.getLaunchIntentForPackage(NexoraAccessibilityService.CHROME_PACKAGE)
+            if (intent != null) startActivity(intent) else show("Google Chrome is not installed.")
+        }
+        addButton(body, "Refresh status") { refreshStatus() }
+        addButton(body, "Copy diagnostics") {
+            val snapshot = NexoraAccessibilityService.instance?.diagnosticSnapshot()
+                ?: "Accessibility service is not connected.\\n${NexoraAccessibilityService.lastBridgeStatus}"
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("NEXORA diagnostics", snapshot))
+            show("Diagnostics copied. Paste them into this chat.")
+        }
+
+        status = TextView(this).apply {
+            text = "Status: waiting. Enable Accessibility first."
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(0, 20, 0, 20)
+        }
         body.addView(status)
-        label("Keep the phone unlocked during live listening. Irreversible actions are blocked.")
+        body.addView(TextView(this).apply {
+            text = "How to use:\n• Enable NEXORA Accessibility.\n• Tap Start GPT ↔ Chrome bridge.\n• NEXORA opens the ChatGPT Android app and installs the command protocol in the current conversation.\n• Give GPT a browser task in that conversation.\n• Keep the phone unlocked while it works.\n\nFor safety, final actions such as posting, sending, paying, purchasing, deleting or sharing are not automated. Do not use this with passwords, OTPs or banking credentials."
+            textSize = 14f
+            setPadding(0, 12, 0, 24)
+        })
     }
-    private fun save() { getSharedPreferences("nexora", MODE_PRIVATE).edit().putString("url",url.text.toString().trim()).putString("secret",secret.text.toString().trim()).apply() }
-    private fun client(): RelayClient {
-        save()
-        val u=url.text.toString().trim(); val t=secret.text.toString().trim()
-        require(u.startsWith("https://script.google.com/") && u.endsWith("/exec")) { "Enter the deployed Apps Script /exec URL." }
-        require(t.length>=24) { "Set a long NEXORA_TOKEN in Apps Script Script Properties." }
-        return RelayClient(u,t)
+
+    private fun addButton(parent: LinearLayout, title: String, action: () -> Unit) {
+        parent.addView(Button(this).apply {
+            text = title
+            setOnClickListener { action() }
+        }, ViewGroup.LayoutParams(-1, -2))
     }
-    private fun startListener() {
-        if (NexoraAccessibilityService.instance==null) { show("Enable NEXORA Accessibility first."); return }
-        if (!listening.compareAndSet(false,true)) { show("Already listening."); return }
-        async {
-            val relay=client(); val service=NexoraAccessibilityService.instance ?: error("Accessibility disconnected.")
-            show("Connected. Waiting for commands…")
-            while(listening.get()) {
-                val c=relay.poll().optJSONObject("command")
-                if(c!=null) {
-                    val id=c.optString("id")
-                    try {
-                        val msg=execute(c.optString("type"),c.optString("value"),service)
-                        relay.post(JSONObject().put("action","result").put("id",id).put("ok",true).put("message",msg))
-                        sendState(relay,service); show("Command #$id completed: $msg")
-                    } catch(e:Exception) {
-                        relay.post(JSONObject().put("action","result").put("id",id).put("ok",false).put("message",e.message ?: "failed"))
-                        show("Command #$id failed: ${e.message}")
-                    }
-                }
-                Thread.sleep(2000)
-            }
-            show("Listener stopped.")
-        }
+
+    private fun refreshStatus() {
+        val service = NexoraAccessibilityService.instance
+        status.text = "Status: " + (service?.diagnosticSnapshot()
+            ?: NexoraAccessibilityService.lastBridgeStatus)
     }
-    private fun execute(type:String, value:String, service:NexoraAccessibilityService):String {
-        if(type=="inspect") { sendState(client(),service); return "Browser state uploaded." }
-        val pkg=service.lastExternalScreenText()?.first ?: NexoraAccessibilityService.CHROME_PACKAGE
-        if(!service.openPackage(pkg)) error("Could not open browser.")
-        Thread.sleep(650)
-        val ok=when(type) {
-            "open_url" -> service.openUrl(value)
-            "click_text" -> {
-                val forbidden=listOf("publish","post","send","submit","delete","pay","purchase","confirm","place order","transfer","share")
-                val v=value.trim().lowercase()
-                if(forbidden.any { v==it || v.startsWith("$it ") }) error("Blocked irreversible action; perform it manually.")
-                service.clickText(value)
-            }
-            "type_text" -> { if(value.isBlank()) error("Empty text."); service.typeText(value) }
-            "scroll" -> service.scroll(value.lowercase()!="up")
-            "back" -> service.goBack()
-            else -> error("Unsupported command: $type")
-        }
-        if(!ok) error("Android Accessibility could not execute $type.")
-        Thread.sleep(900); return "$type executed."
+
+    override fun onResume() {
+        super.onResume()
+        activityVisible = true
+        uiHandler.removeCallbacks(statusRefresh)
+        uiHandler.post(statusRefresh)
     }
-    private fun sendState(relay:RelayClient, service:NexoraAccessibilityService) {
-        val pair=service.lastExternalScreenText() ?: error("No browser screen captured.")
-        relay.post(JSONObject().put("action","state").put("device","NEXORA Android").put("packageName",pair.first).put("text",pair.second.take(16000)))
+
+    override fun onPause() {
+        activityVisible = false
+        uiHandler.removeCallbacks(statusRefresh)
+        super.onPause()
     }
-    private fun runLine(line:String) {
-        val p=line.trim().split(Regex("\\s+"),2); val v=p.firstOrNull()?.lowercase().orEmpty(); val arg=p.getOrNull(1).orEmpty()
-        val type=when(v) { "open"->"open_url"; "click"->"click_text"; "type"->"type_text"; "scroll"->"scroll"; "back"->"back"; "inspect"->"inspect"; else->error("Commands: open URL, click LABEL, type TEXT, scroll up/down, back, inspect") }
-        val s=NexoraAccessibilityService.instance ?: error("Enable Accessibility first.")
-        show(execute(type,arg,s))
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
-    private fun async(block:()->Unit) { worker.execute { try { block() } catch(e:Exception) { show("Error: ${e.message}") } } }
-    private fun show(s:String) { runOnUiThread { status.text=s } }
-    override fun onDestroy() { listening.set(false); worker.shutdownNow(); super.onDestroy() }
+
+    private fun show(message: String) {
+        status.text = "Status: $message"
+    }
 }

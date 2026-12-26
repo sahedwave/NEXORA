@@ -1,46 +1,36 @@
-# NEXORA — Android browser controller + Google Apps Script relay
+# NEXORA — Local GPT-to-Chrome controller
 
-NEXORA is an Android Accessibility-based browser controller with a Google Apps Script cloud command queue.
+NEXORA is an Android Accessibility Service that connects the official ChatGPT Android app to Google Chrome on the same phone. It uses no model API key, paid hosting, Apps Script, or external command relay.
 
-## Components
-- cloud/Code.gs: authenticated polling API, one-at-a-time command queue, browser state and result storage.
-- cloud/Dashboard.html: authenticated operator console.
-- Android: command-line executor and two-second cloud polling client.
-- Commands: open_url, click_text, type_text, scroll, back, inspect.
+## Architecture
+- Reasoning/control surface: the official ChatGPT Android app (com.openai.chatgpt).
+- Execution target: Google Chrome (com.android.chrome).
+- Bridge: NEXORA Accessibility Service reads a GPT response containing a NEXORA_RESULT: command, executes the supported action in Chrome, captures Chrome accessibility text, and sends that state back into the same ChatGPT conversation as NEXORA_FEEDBACK:.
+- GPT chooses the next action from the returned page state. One action is executed per GPT response.
 
-This is the phone execution and cloud relay layer. It does NOT yet give this ChatGPT conversation a direct callable connection to Apps Script. The dashboard is a manual operator surface; direct ChatGPT integration is a separate engineering task.
+## Setup
+1. Install the NEXORA APK.
+2. Open NEXORA and enable NEXORA GPT Chrome Bridge under Android Accessibility settings.
+3. Return to NEXORA and tap Start GPT ↔ Chrome bridge.
+4. NEXORA opens the official ChatGPT Android app and inserts the bridge protocol into the currently open conversation.
+5. Give GPT a browser task in that conversation. Keep the phone unlocked while it operates.
 
-## Current implementation status
-The Android cloud relay and manual operator console are implemented on this branch. The APK build and live phone-to-Apps-Script test still need verification. The same ChatGPT conversation cannot yet call this relay directly.
+## Command protocol
+GPT emits one command per response, for example:
+NEXORA_RESULT: {"id":"task-001","session":"<session-token-from-bridge-setup>","action":"open_url","value":"https://example.com"}
 
-## Deploy Apps Script
-1. Open https://script.google.com/ and create a project called NEXORA Cloud Relay.
-2. Replace Code.gs with cloud/Code.gs.
-3. Add an HTML file named Dashboard and paste cloud/Dashboard.html.
-4. In Project Settings → Script Properties, add NEXORA_TOKEN with a long random secret (32+ characters). Never commit or share it.
-5. Deploy → New deployment → Web app. Execute as Me; access Anyone.
-6. Copy the deployed Web App URL ending in /exec.
+Supported actions: open_url (origin homepage only; paths and query strings are rejected), click_text (exact visible child label, with consequential ancestor checks), type_text (focused non-sensitive field only), press_enter (clearly identified search field only), scroll (uses visible scrollable nodes), back, inspect.
 
-The API checks the secret token. The dashboard also requires it. Rotate the token if exposed.
+After execution, NEXORA reports ACTION_STARTED and ACTION_SUCCESS/ACTION_FAILED locally, then attempts to send NEXORA_FEEDBACK with Chrome accessibility text. Feedback delivery is tracked separately and times out without an automatic resend. Commands must carry the random session token supplied during bridge setup. Processed command IDs are scoped to the current bridge session and reset when a new session starts. Command detection traverses the full accessibility text separately from the shorter page summary.
 
-## Pair Android
-1. Install NEXORA APK.
-2. Enter Apps Script /exec URL and matching token.
-3. Save connection, enable NEXORA Accessibility.
-4. Open Chrome on a non-sensitive test page.
-5. Tap Test cloud connection (or use the live listener after setup).
+## Important limitations
+- The GPT interface is currently the ChatGPT Android app; Chrome is the controlled browser. This avoids trying to read GPT output and operate a website in the same Chrome tab at once.
+- Accessibility trees vary by app and website. Some pages, controls, custom canvases, and virtualized content may not expose usable text or clickable nodes.
+- The phone must remain unlocked; Android may pause background accessibility activity or ChatGPT may change its UI.
+- The bridge is a prototype and needs real-device testing. Automatic message submission may need adjustment for the installed ChatGPT app version.
+- NEXORA checks exact child labels and consequential ancestor labels, including common action terms in several languages; unlabeled icon-only controls cannot be targeted by text. It refuses fields identified as passwords, OTPs, card details, PINs, or credentials, and only permits Enter in clearly identified search fields. Direct URL navigation is restricted to an origin homepage because arbitrary paths and query strings may trigger state-changing GET endpoints.
+- These safeguards are heuristic defense-in-depth, not a complete security boundary. Websites can use unknown languages, misleading accessibility labels, or unexpected behavior. A homepage request can also have server-side effects. Never use NEXORA for passwords, OTPs, banking credentials, payments, or other sensitive or consequential actions; perform final consequential actions manually.
+- This is not a direct ChatGPT platform API or official agent integration. It uses the ChatGPT app's visible accessibility interface.
 
-## Operator console
-Open the deployment URL with ?view=dashboard appended. Enter the same token, start the Android live listener, then queue an inspect command or open_url https://example.com. Wait for command status to become complete.
-
-## CLI
-- open https://example.com
-- click Login
-- type hello
-- scroll down
-- back
-- inspect
-
-## Safety and limitations
-The app blocks common final-action labels (Publish, Post, Send, Submit, Delete, Pay, Purchase, Confirm, Place order, Transfer, Share). This text-based guard is not comprehensive. Never use it with passwords, OTPs, banking information, private messages, or other sensitive content. Review actions manually.
-Apps Script uses request/response polling rather than a persistent WebSocket. Android polls every two seconds. Apps Script quotas, Android battery management, and network conditions affect availability. Keep the phone unlocked during tests.
+## Legacy cloud relay
+The old cloud/ Apps Script dashboard and RelayClient.kt are retained for reference only. They are not used by the new local GPT-to-Chrome path.
