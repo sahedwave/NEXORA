@@ -38,6 +38,8 @@ class NexoraAccessibilityService : AccessibilityService() {
     @Volatile private var pendingManualCalibration = false
     @Volatile private var pendingSendMessage: String? = null
     private val composerBoundsAtInsert = Rect()
+    private val pendingCalibrationComposerBounds = Rect()
+    @Volatile private var calibrationReady = false
     private val calibrationPrefs by lazy { getSharedPreferences("nexora_accessibility", MODE_PRIVATE) }
     @Volatile private var calibratedOffsetX = -1
     @Volatile private var calibratedOffsetY = -1
