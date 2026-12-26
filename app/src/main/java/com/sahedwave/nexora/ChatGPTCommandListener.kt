@@ -8,77 +8,117 @@ import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 import java.util.LinkedHashSet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
-/** Accessibility bridge from fresh ChatGPT assistant output to the Android browser executor. */
+/** Lifecycle-aware bridge from fresh ChatGPT output to the browser executor. */
 class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val generation = AtomicInteger(0)
     private val seenIds = LinkedHashSet<String>()
     @Volatile private var armed = false
+    @Volatile private var closed = false
     private var baselineReady = false
 
+    private val prefs get() = service.getSharedPreferences("nexora", 0)
+
     init {
-        service.getSharedPreferences("nexora", 0).getString("seen_chat_commands", "").orEmpty()
+        prefs.getString("seen_chat_commands", "").orEmpty()
             .split("|").filter { it.isNotBlank() }.forEach { remember(it) }
     }
 
+    fun restoreIfArmed() {
+        if (prefs.getBoolean(KEY_ARMED, false)) armInternal("Accessibility service reconnected.")
+    }
+
     fun arm(): String {
+        armInternal("Listener armed.")
+        return "ChatGPT listener armed. Switch to ChatGPT, wait for the baseline, then send your task."
+    }
+
+    private fun armInternal(reason: String) {
+        if (closed) return
+        generation.incrementAndGet()
         armed = true
         baselineReady = false
-        setStatus("Listener armed. Switch to ChatGPT; its current screen will become the baseline.")
-        return "ChatGPT listener armed. Switch to ChatGPT, then send your task. Existing visible commands will not be replayed."
+        prefs.edit().putBoolean(KEY_ARMED, true).apply()
+        setStatus(reason + " Waiting for ChatGPT screen and a fresh baseline.")
+        scheduleScan(0)
     }
 
     fun stop() {
+        generation.incrementAndGet()
         armed = false
+        baselineReady = false
         handler.removeCallbacks(scanRunnable)
+        prefs.edit().putBoolean(KEY_ARMED, false).apply()
         setStatus("ChatGPT listener stopped.")
     }
 
     fun shutdown() {
         stop()
+        closed = true
+        handler.removeCallbacksAndMessages(null)
         worker.shutdownNow()
     }
 
     fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!armed || event.source?.isEditable == true) return
-        handler.removeCallbacks(scanRunnable)
-        handler.postDelayed(scanRunnable, 700)
-    }
-
-    private val scanRunnable = Runnable {
-        if (!armed) return@Runnable
-        val root = service.rootInActiveWindow ?: return@Runnable
-        if (root.packageName?.toString() != NexoraAccessibilityService.CHATGPT_PACKAGE) return@Runnable
-        val commands = extractCommands(collectText(root))
-        if (!baselineReady) {
-            commands.forEach { remember(it.optString("id")) }
-            baselineReady = true
-            persistSeen()
-            setStatus("ChatGPT listener active. Waiting for a new NEXORA_RESULT command.")
-            return@Runnable
+        if (armed && !closed && event.packageName?.toString() == NexoraAccessibilityService.CHATGPT_PACKAGE) {
+            scheduleScan(SCAN_DEBOUNCE_MS)
         }
-        val next = commands.firstOrNull { it.optString("id").let { id -> id.isNotBlank() && !seenIds.contains(id) } }
-            ?: return@Runnable
-        remember(next.optString("id"))
-        persistSeen()
-        worker.execute { execute(next) }
     }
 
-    private fun execute(command: JSONObject) {
+    private fun scheduleScan(delay: Long) {
+        if (!armed || closed) return
+        handler.removeCallbacks(scanRunnable)
+        handler.postDelayed(scanRunnable, delay)
+    }
+
+    private val scanRunnable = object : Runnable {
+        override fun run() {
+            if (!armed || closed) return
+            val root = service.rootInActiveWindow
+            if (root?.packageName?.toString() != NexoraAccessibilityService.CHATGPT_PACKAGE) {
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+                return
+            }
+            val commands = extractCommands(collectText(root))
+            if (!baselineReady) {
+                commands.forEach { remember(it.optString("id")) }
+                persistSeen()
+                baselineReady = true
+                setStatus("ChatGPT listener active. Baseline captured; waiting for a new command.")
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+                return
+            }
+            val fresh = commands.filter { it.optString("id").let { id -> id.isNotBlank() && !seenIds.contains(id) } }
+            if (fresh.isNotEmpty()) {
+                fresh.forEach { remember(it.optString("id")) }
+                persistSeen()
+                val token = generation.get()
+                fresh.forEach { command ->
+                    worker.execute { if (isCurrent(token)) execute(command, token) }
+                }
+            }
+            handler.postDelayed(this, POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun isCurrent(token: Int): Boolean = armed && !closed && generation.get() == token
+
+    private fun execute(command: JSONObject, token: Int) {
         val id = command.optString("id")
         val session = command.optString("session")
         val action = command.optString("action")
         val value = command.optString("value")
         try {
+            require(isCurrent(token)) { "Listener stopped before command execution." }
             require(id.isNotBlank() && session.isNotBlank()) { "Command must include id and session." }
-            val prefs = service.getSharedPreferences("nexora", 0)
             val activeSession = prefs.getString("chat_session", null)
             if (activeSession == null) prefs.edit().putString("chat_session", session).apply()
             else require(activeSession == session) {
                 "Session mismatch. Reset the ChatGPT session in NEXORA before using a different conversation."
             }
-
             val result = when (action) {
                 "open_url" -> {
                     val uri = Uri.parse(value.trim())
@@ -88,30 +128,33 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
                         "open_url accepts an HTTPS origin homepage only."
                     }
                     require(service.openUrl(value)) { "Could not open URL in Chrome." }
-                    "Opened https://${uri.host}/ in Chrome."
+                    "Opened " + uri.host + " in Chrome."
                 }
                 "click_text" -> {
                     val label = value.trim()
                     require(label.isNotBlank()) { "Click label is empty." }
                     val blocked = listOf("purchase", "order", "place order", "checkout", "buy", "subscribe", "transfer", "pay", "post", "send", "submit", "delete", "share", "confirm")
-                    require(blocked.none { label.equals(it, true) || label.startsWith("$it ", true) }) {
+                    require(blocked.none { label.equals(it, true) || label.startsWith(it + " ", true) }) {
                         "Blocked consequential control. Please perform it manually."
                     }
                     require(service.openPackage(NexoraAccessibilityService.CHROME_PACKAGE)) { "Could not open Chrome." }
                     Thread.sleep(450)
-                    require(service.clickText(label)) { "Visible label not found or not clickable: $label" }
-                    "Clicked visible label: $label"
+                    require(isCurrent(token)) { "Listener stopped during command." }
+                    require(service.clickText(label)) { "Visible label not found or not clickable: " + label }
+                    "Clicked visible label: " + label
                 }
                 "type_text" -> {
                     require(value.isNotBlank()) { "Text to type is empty." }
                     require(service.openPackage(NexoraAccessibilityService.CHROME_PACKAGE)) { "Could not open Chrome." }
                     Thread.sleep(450)
+                    require(isCurrent(token)) { "Listener stopped during command." }
                     require(service.typeText(value)) { "No editable browser field was available." }
                     "Typed text into the focused browser field."
                 }
                 "press_enter" -> {
                     require(service.openPackage(NexoraAccessibilityService.CHROME_PACKAGE)) { "Could not open Chrome." }
                     Thread.sleep(350)
+                    require(isCurrent(token)) { "Listener stopped during command." }
                     require(service.pressEnter()) { "No focused editable field accepted Enter." }
                     "Pressed Enter in the focused editable field."
                 }
@@ -119,41 +162,50 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
                     require(value.equals("up", true) || value.equals("down", true)) { "scroll value must be up or down." }
                     require(service.openPackage(NexoraAccessibilityService.CHROME_PACKAGE)) { "Could not open Chrome." }
                     Thread.sleep(350)
+                    require(isCurrent(token)) { "Listener stopped during command." }
                     require(service.scroll(value.equals("down", true))) { "Chrome could not scroll." }
-                    "Scrolled ${value.lowercase()}."
+                    "Scrolled " + value.lowercase() + "."
                 }
                 "back" -> {
                     require(service.openPackage(NexoraAccessibilityService.CHROME_PACKAGE)) { "Could not open Chrome." }
                     Thread.sleep(250)
+                    require(isCurrent(token)) { "Listener stopped during command." }
                     require(service.goBack()) { "Android back action failed." }
                     "Navigated back in Chrome."
                 }
                 "inspect" -> {
                     val browser = service.lastExternalScreenText()
                         ?: error("No Chrome screen captured. Open Chrome and retry inspect.")
-                    "Browser: ${browser.first}\n\n${browser.second}"
+                    "Browser: " + browser.first + "\n\n" + browser.second
                 }
-                else -> error("Unsupported action: $action")
+                else -> error("Unsupported action: " + action)
             }
-            sendFeedback(id, session, true, result)
+            if (isCurrent(token)) sendFeedback(id, session, true, result, token)
         } catch (e: Exception) {
-            sendFeedback(id, session, false, e.message ?: "Command failed.")
+            if (isCurrent(token)) sendFeedback(id, session, false, e.message ?: "Command failed.", token)
         }
     }
 
-    private fun sendFeedback(id: String, session: String, ok: Boolean, message: String) {
+    private fun sendFeedback(id: String, session: String, ok: Boolean, message: String, token: Int) {
+        if (!isCurrent(token)) return
         val feedback = "NEXORA_FEEDBACK: " + JSONObject().put("id", id).put("session", session)
             .put("ok", ok).put("message", message).toString()
         setStatus(feedback)
         handler.post {
-            service.openPackage(NexoraAccessibilityService.CHATGPT_PACKAGE)
+            if (!isCurrent(token)) return@post
+            if (!service.openPackage(NexoraAccessibilityService.CHATGPT_PACKAGE)) {
+                setStatus(feedback + "\nCould not reopen ChatGPT to deliver feedback.")
+                return@post
+            }
             handler.postDelayed({
+                if (!isCurrent(token)) return@postDelayed
                 worker.execute {
+                    if (!isCurrent(token)) return@execute
                     if (!service.sendChatGPTMessage(feedback)) {
-                        setStatus("$feedback\nAutomatic feedback entry failed: ${service.lastSendDiagnostic}")
+                        setStatus(feedback + "\nAutomatic feedback entry failed: " + service.lastSendDiagnostic)
                     }
                 }
-            }, 1000)
+            }, FEEDBACK_APP_SETTLE_MS)
         }
     }
 
@@ -208,14 +260,22 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
     private fun remember(id: String) {
         if (id.isBlank()) return
         seenIds.add(id)
-        while (seenIds.size > 100) seenIds.remove(seenIds.first())
+        while (seenIds.size > MAX_SEEN_IDS) seenIds.remove(seenIds.first())
     }
 
     private fun persistSeen() {
-        service.getSharedPreferences("nexora", 0).edit().putString("seen_chat_commands", seenIds.joinToString("|")).apply()
+        prefs.edit().putString("seen_chat_commands", seenIds.joinToString("|")).apply()
     }
 
     private fun setStatus(status: String) {
-        service.getSharedPreferences("nexora", 0).edit().putString("last_chat_status", status).apply()
+        prefs.edit().putString("last_chat_status", status).apply()
+    }
+
+    companion object {
+        private const val KEY_ARMED = "chat_listener_armed"
+        private const val POLL_INTERVAL_MS = 1000L
+        private const val SCAN_DEBOUNCE_MS = 250L
+        private const val FEEDBACK_APP_SETTLE_MS = 900L
+        private const val MAX_SEEN_IDS = 200
     }
 }
