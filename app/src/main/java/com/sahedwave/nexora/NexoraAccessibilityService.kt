@@ -51,10 +51,12 @@ class NexoraAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < 30) return false
         val root = rootInActiveWindow ?: return false
         val field = findEditable(root) ?: return false
+        if (!field.isFocused || field.isPassword) return false
         return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     override fun onDestroy() {
+        chatGPTCommandListener.shutdown()
         if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -97,6 +99,10 @@ class NexoraAccessibilityService : AccessibilityService() {
         lastSendDiagnostic = "Starting send; prompt chars=${message.length}"
         val root = rootInActiveWindow ?: run { lastSendDiagnostic = "FAIL: no active root before typing"; return false }
         lastSendDiagnostic = "Active package before typing=${root.packageName}"
+        if (root.packageName?.toString() != CHATGPT_PACKAGE) {
+            lastSendDiagnostic = "FAIL: ChatGPT is not the active app"
+            return false
+        }
         val field = findEditable(root) ?: run { lastSendDiagnostic += "; FAIL: no editable field"; return false }
         field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = android.os.Bundle().apply {
@@ -128,8 +134,10 @@ class NexoraAccessibilityService : AccessibilityService() {
     private fun findSendButton(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val label = listOf(node.text?.toString(), node.contentDescription?.toString())
             .filterNot { it.isNullOrBlank() }.joinToString(" ").lowercase()
+        val viewId = node.viewIdResourceName.orEmpty().lowercase()
         if (node.isVisibleToUser && node.isEnabled && node.isClickable &&
-            (label == "send" || label.contains("send message") || label.contains("send prompt"))) return node
+            (label == "send" || label.contains("send message") || label.contains("send prompt") ||
+                viewId.contains("send") || viewId.contains("submit"))) return node
         for (i in 0 until node.childCount) {
             val found = findSendButton(node.getChild(i) ?: continue)
             if (found != null) return found
@@ -155,6 +163,7 @@ class NexoraAccessibilityService : AccessibilityService() {
     fun typeText(value: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val node = findEditable(root) ?: return false
+        if (node.isPassword) return false
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = android.os.Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
