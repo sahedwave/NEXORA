@@ -394,7 +394,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         val englishWords = actionWords.take(22)
         val otherScripts = actionWords.drop(22)
         val englishBlocked = englishWords.any { word ->
-            Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(word) + "(?![\\p{L}\\p{N}])")
+            Regex("(?<![\\p{L}\\p{M}\\p{N}])" + Regex.escape(word) + "(?![\\p{L}\\p{M}\\p{N}])")
                 .containsMatchIn(normalized)
         }
         return englishBlocked || otherScripts.any { normalized.contains(it) }
@@ -426,7 +426,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             "যাচাইকরণ কোড", "কার্ড নম্বর", "সিভিভি", "পিন")
         val normalized = searchable.replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ")
         return terms.any { term ->
-            Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(term) + "(?![\\p{L}\\p{N}])")
+            Regex("(?<![\\p{L}\\p{M}\\p{N}])" + Regex.escape(term) + "(?![\\p{L}\\p{M}\\p{N}])")
                 .containsMatchIn(normalized)
         }
     }
