@@ -96,6 +96,25 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     fun hasEditableField(): Boolean = rootInActiveWindow?.let { findEditable(it) != null } ?: false
 
+    /** Paste into ChatGPT without depending on the Send button being discoverable. */
+    fun pasteChatGPTMessage(message: String): Boolean {
+        lastSendDiagnostic = "Starting paste; prompt chars=${message.length}"
+        val root = rootInActiveWindow ?: run { lastSendDiagnostic = "FAIL: no active root before typing"; return false }
+        lastSendDiagnostic = "Active package before typing=${root.packageName}"
+        if (root.packageName?.toString() != CHATGPT_PACKAGE) {
+            lastSendDiagnostic = "FAIL: ChatGPT is not the active app"
+            return false
+        }
+        val field = findEditable(root) ?: run { lastSendDiagnostic += "; FAIL: no editable field"; return false }
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
+        }
+        val pasted = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        lastSendDiagnostic += if (pasted) "; text set=true; paste complete (not sent)" else "; FAIL: ACTION_SET_TEXT returned false"
+        return pasted
+    }
+
     fun sendChatGPTMessage(message: String): Boolean {
         lastSendDiagnostic = "Starting send; prompt chars=${message.length}"
         val root = rootInActiveWindow ?: run { lastSendDiagnostic = "FAIL: no active root before typing"; return false }
