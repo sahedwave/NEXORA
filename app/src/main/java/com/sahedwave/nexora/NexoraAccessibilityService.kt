@@ -391,8 +391,8 @@ class NexoraAccessibilityService : AccessibilityService() {
             "购买", "付款", "支付", "下单", "删除", "发送",
             "購入", "支払", "注文", "削除", "送信",
             "구매", "결제", "주문", "삭제", "전송")
-        val englishWords = actionWords.take(23)
-        val otherScripts = actionWords.drop(23)
+        val englishWords = actionWords.take(22)
+        val otherScripts = actionWords.drop(22)
         val englishBlocked = englishWords.any { word ->
             Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(word) + "(?![\\p{L}\\p{N}])")
                 .containsMatchIn(normalized)
