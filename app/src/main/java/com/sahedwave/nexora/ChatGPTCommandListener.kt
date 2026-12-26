@@ -38,6 +38,8 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
         prefs.edit().putString("chat_session", session).apply()
         startupHandshakeSent = false
         service.openPackage(NexoraAccessibilityService.CHATGPT_PACKAGE)
+        seenIds.clear()
+        persistSeen()
         armInternal("Listener armed. Opening ChatGPT and preparing startup handshake.")
         return "ChatGPT listener armed. Opening ChatGPT; NEXORA will report its session automatically."
     }
@@ -105,6 +107,11 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
                 return
             }
             val fresh = commands.filter { it.optString("id").let { id -> id.isNotBlank() && !seenIds.contains(id) } }
+            val last = prefs.getString("last_chat_status", "").orEmpty()
+            if (!last.startsWith("NEXORA_FEEDBACK") && !last.contains("failed") &&
+                !last.contains("could not")) {
+                setStatus("Scan: chars=${collectText(root).length}, commands=${commands.size}, fresh=${fresh.size}")
+            }
             if (fresh.isNotEmpty()) {
                 fresh.forEach { remember(it.optString("id")) }
                 persistSeen()
@@ -283,13 +290,13 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
     private fun collectText(root: AccessibilityNodeInfo): String {
         val out = StringBuilder()
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 22 || out.length > 24000) return
+            if (node == null || depth > 60) return
             listOf(node.text?.toString(), node.contentDescription?.toString())
                 .filterNot { it.isNullOrBlank() }.distinct().forEach { out.append(it).append('\n') }
             for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
         }
         walk(root, 0)
-        return out.toString()
+        return out.toString().takeLast(24000)
     }
 
     private fun remember(id: String) {
