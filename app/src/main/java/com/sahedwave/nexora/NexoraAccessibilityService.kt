@@ -103,6 +103,14 @@ class NexoraAccessibilityService : AccessibilityService() {
         runChromeCommand(cmd)
     }
 
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            if (!bridgeEnabled) return
+            inspectGPT.run()
+            handler.postDelayed(this, 1500)
+        }
+    }
+
     private data class Command(val id: String, val action: String, val value: String, val session: String)
 
     private fun parseCommand(text: String): Command? {
@@ -161,6 +169,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         commandInFlight = false
         processed.clear()
         bridgeEnabled = true
+        handler.postDelayed(heartbeat, 3000)
         sessionToken = UUID.randomUUID().toString().replace("-", "")
         lastBridgeStatus = "Opening ChatGPT…"
         if (!openPackage(CHATGPT_PACKAGE)) {
@@ -279,11 +288,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                 if (generation != bridgeGeneration || pendingFeedbackId != c.id) return@sendChatGPTMessage
                 pendingFeedbackSendAttempted = sent
                 if (sent) {
-                    if (pendingFeedbackId != c.id) return@sendChatGPTMessage
-                    lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
-                    recordDiagnostic("[${c.id}] Feedback send verified; starting 5-second delivery check.")
-                    lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
-                    scheduleFeedbackTimeout(c.id)
+                    markFeedbackDelivered(c.id)
                 } else {
                     lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
                     recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
