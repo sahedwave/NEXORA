@@ -56,7 +56,11 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
     }
 
     fun shutdown() {
-        stop()
+        // Service destruction is not an explicit user stop. Preserve the armed
+        // preference so a replacement AccessibilityService can resume safely.
+        generation.incrementAndGet()
+        armed = false
+        baselineReady = false
         closed = true
         handler.removeCallbacksAndMessages(null)
         worker.shutdownNow()
