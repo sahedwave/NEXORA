@@ -294,7 +294,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         handler.postDelayed({
             if (pendingFeedbackId != id) return@postDelayed
             val root = rootInActiveWindow
-            val composer = if (root?.packageName?.toString() == CHATGPT_PACKAGE)
+            val composer = if (root != null && root.packageName?.toString() == CHATGPT_PACKAGE)
                 editableText(findEditable(root)) else null
             if (pendingFeedbackSendAttempted && composer != null && composer.isBlank()) {
                 markFeedbackDelivered(id)
@@ -466,7 +466,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 handler.postDelayed({
                     val after = rootInActiveWindow
-                    val cleared = after?.packageName?.toString() == CHATGPT_PACKAGE &&
+                    val cleared = after != null && after.packageName?.toString() == CHATGPT_PACKAGE &&
                         editableText(findEditable(after)).isBlank()
                     if (cleared) {
                         pendingSendMessage = null
