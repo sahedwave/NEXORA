@@ -406,7 +406,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             lastSendDiagnostic = "FAIL: foreground app changed before calibrated tap."
             return false
         }
-        val field = findEditable(root)
+        val field = findEditable(root) ?: return false
         if (editableText(field) != message) {
             lastSendDiagnostic = "FAIL: composer text changed; calibrated tap cancelled."
             return false
