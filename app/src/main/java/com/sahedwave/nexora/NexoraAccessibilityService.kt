@@ -61,7 +61,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             val c = text[i]
             if (quoted) {
                 if (escaped) escaped = false
-                else if (c == '\\\\') escaped = true
+                else if (c == '\\') escaped = true
                 else if (c == '"') quoted = false
             } else when (c) {
                 '"' -> quoted = true
