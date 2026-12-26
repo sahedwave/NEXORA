@@ -3,6 +3,7 @@
  * Set Script Property NEXORA_TOKEN to a long random secret before deployment.
  */
 const TOKEN_KEY="NEXORA_TOKEN", COMMAND_KEY="NEXORA_PENDING_COMMAND", STATE_KEY="NEXORA_LATEST_STATE", RESULT_KEY="NEXORA_LATEST_RESULT", SEQ_KEY="NEXORA_SEQUENCE";
+const COMMAND_LEASE_MS = 30000;
 
 function doGet(e) {
   const p=(e&&e.parameter)||{};
@@ -37,7 +38,7 @@ function queueCommand(token,type,value) {
   const lock=LockService.getScriptLock(); lock.waitLock(5000);
   try {
     const props=PropertiesService.getScriptProperties(), pending=readJson_(COMMAND_KEY);
-    if(pending && (pending.status==="queued" || pending.status==="delivered")) throw new Error("Previous command has not completed.");
+    if(pending && (pending.status==="queued" || (pending.status==="delivered" && !leaseExpired_(pending)))) throw new Error("Previous command has not completed.");
     const id=String(Number(props.getProperty(SEQ_KEY)||"0")+1); props.setProperty(SEQ_KEY,id);
     const cmd={id:id,type:type,value:String(value||""),status:"queued",createdAt:new Date().toISOString()};
     props.setProperty(COMMAND_KEY,JSON.stringify(cmd)); return cmd;
@@ -51,10 +52,20 @@ function poll_() {
   const lock=LockService.getScriptLock(); lock.waitLock(5000);
   try {
     const props=PropertiesService.getScriptProperties(), cmd=readJson_(COMMAND_KEY);
-    if(!cmd || cmd.status!=="queued") return json_({ok:true,command:null});
-    cmd.status="delivered"; cmd.deliveredAt=new Date().toISOString(); props.setProperty(COMMAND_KEY,JSON.stringify(cmd));
+    if(!cmd) return json_({ok:true,command:null});
+    if(cmd.status==="delivered" && !leaseExpired_(cmd)) return json_({ok:true,command:null});
+    if(cmd.status!=="queued" && cmd.status!=="delivered") return json_({ok:true,command:null});
+    // A delivered command whose acknowledgement was lost can be retried after its lease.
+    cmd.status="delivered";
+    cmd.deliveredAt=new Date().toISOString();
+    cmd.attempts=(Number(cmd.attempts)||0)+1;
+    props.setProperty(COMMAND_KEY,JSON.stringify(cmd));
     return json_({ok:true,command:cmd});
   } finally { lock.releaseLock(); }
+}
+function leaseExpired_(cmd) {
+  const deliveredAt=Date.parse(String(cmd.deliveredAt||""));
+  return !Number.isFinite(deliveredAt) || (Date.now()-deliveredAt)>=COMMAND_LEASE_MS;
 }
 function authorized_(given) {
   const expected=PropertiesService.getScriptProperties().getProperty(TOKEN_KEY);
