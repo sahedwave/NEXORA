@@ -636,11 +636,13 @@ class NexoraAccessibilityService : AccessibilityService() {
             done(false)
             return
         }
-        val sendControl = findSend(root)
-        val sendBounds = Rect()
-        sendControl?.getBoundsInScreen(sendBounds)
-        if (sendControl == null || !sendBounds.contains(x, y)) {
-            lastSendDiagnostic = "FAIL: calibrated point does not match a visible Send control; possible Stop button or changed layout. Tap cancelled."
+        // The saved point comes from a manually verified Send tap. Some ChatGPT
+        // builds expose no Send accessibility node, so do not require findSend()
+        // here. Still constrain the point to the calibrated Send zone of the
+        // current composer; exact composer text and foreground checks ran above.
+        val calibratedTap = Rect(x, y, x + 1, y + 1)
+        if (!isSendAreaTap(calibratedTap)) {
+            lastSendDiagnostic = "FAIL: calibrated point is outside the composer Send zone; tap cancelled."
             done(false)
             return
         }
