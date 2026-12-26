@@ -332,6 +332,8 @@ class NexoraAccessibilityService : AccessibilityService() {
         }
     }
 
+    val isBridgeRunning: Boolean get() = bridgeEnabled
+
     fun diagnosticSnapshot(): String {
         val history = synchronized(executionLog) { executionLog.joinToString("\n") }
         return "Last command: $lastCommandId\nCommand state: $lastCommandState\nFeedback state: $lastFeedbackState\nBridge: $lastBridgeStatus\nSend: $lastSendDiagnostic\n\nExecution log:\n$history"
