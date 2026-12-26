@@ -56,7 +56,7 @@ class MainActivity : Activity() {
             if (intent != null) startActivity(intent) else show("Google Chrome is not installed.")
         }
         addButton(body, "Refresh status") {
-            show(NexoraAccessibilityService.lastBridgeStatus + "\\nSend diagnostic: " +
+            show(NexoraAccessibilityService.lastBridgeStatus + "\nSend diagnostic: " +
                 NexoraAccessibilityService.lastSendDiagnostic)
         }
 
