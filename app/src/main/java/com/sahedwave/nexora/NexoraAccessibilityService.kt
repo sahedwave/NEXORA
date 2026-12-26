@@ -298,7 +298,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         val actionWords = listOf("buy", "purchase", "order", "checkout", "pay", "payment",
             "transfer", "send", "submit", "post", "publish", "share", "delete", "remove",
             "confirm", "subscribe", "reserve", "book", "donate", "upgrade", "cart", "basket")
-        return actionWords.any { Regex("\\\\b" + it + "\\\\b").containsMatchIn(normalized) }
+        return actionWords.any { Regex("\\b" + it + "\\b").containsMatchIn(normalized) }
     }
 
     private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
