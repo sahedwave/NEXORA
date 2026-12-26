@@ -15,7 +15,7 @@ The Android accessibility service watches the **ChatGPT Android app** for fresh 
 
 Use **Stop ChatGPT listener** to stop monitoring. Use **Reset ChatGPT session** before using a different conversation. The listener pins the first accepted session and rejects mismatches.
 
-Supported direct actions: `open_url`, `click_text`, `type_text`, `press_enter` (Android 11+), `scroll`, `back`, and `inspect`. Direct `open_url` is intentionally restricted to HTTPS origin homepages. Consequential click labels are blocked.
+Supported direct actions: `open_url`, `click_text`, `type_text`, `press_enter` (Android 11+), `scroll`, `back`, and `inspect`. `open_url` accepts full HTTPS URLs, including paths, query parameters, and fragments, while rejecting embedded credentials and non-standard ports. Chrome launch acceptance is reported separately from page-load verification; NEXORA cannot independently guarantee that a remote page finished loading. Consequential click labels are blocked.
 
 **Important limitations:** this listener targets the native ChatGPT Android package (`com.openai.chatgpt`), not ChatGPT in Chrome. It requires the phone to remain unlocked and NEXORA Accessibility to remain enabled. Android/ChatGPT accessibility-tree changes can affect message detection and feedback entry; verify on-device before relying on it. Arm the listener before requesting a command so the baseline is established before the assistant responds. Accessibility access can expose visible ChatGPT content to NEXORA; enable it only if you are comfortable granting that access.
 
