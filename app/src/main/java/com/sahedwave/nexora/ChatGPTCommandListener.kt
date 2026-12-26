@@ -67,9 +67,11 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
     }
 
     fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (armed && !closed && event.packageName?.toString() == NexoraAccessibilityService.CHATGPT_PACKAGE) {
-            scheduleScan(SCAN_DEBOUNCE_MS)
-        }
+        if (!armed || closed || event.packageName?.toString() != NexoraAccessibilityService.CHATGPT_PACKAGE) return
+        // Composer edits are not assistant output. The periodic poll still detects
+        // the response after it is posted, even when this event is ignored.
+        if (event.source?.isEditable == true) return
+        scheduleScan(SCAN_DEBOUNCE_MS)
     }
 
     private fun scheduleScan(delay: Long) {
