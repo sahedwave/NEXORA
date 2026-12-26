@@ -17,18 +17,18 @@ NEXORA is an Android Accessibility Service that connects the official ChatGPT An
 
 ## Command protocol
 GPT emits one command per response, for example:
-NEXORA_RESULT: {"id":"task-001","action":"open_url","value":"https://example.com"}
+NEXORA_RESULT: {"id":"task-001","session":"<session-token-from-bridge-setup>","action":"open_url","value":"https://example.com"}
 
 Supported actions: open_url, click_text, type_text, scroll (up/down), back, inspect.
 
-After execution, NEXORA sends NEXORA_FEEDBACK with success/failure and Chrome accessibility text. The command ID prevents the same visible response from executing repeatedly.
+After execution, NEXORA reports ACTION_STARTED and ACTION_SUCCESS/ACTION_FAILED locally, then attempts to send NEXORA_FEEDBACK with Chrome accessibility text. Feedback delivery is tracked separately and times out without an automatic resend. Commands must carry the random session token supplied during bridge setup. The service also persists processed command IDs across service restarts.
 
 ## Important limitations
 - The GPT interface is currently the ChatGPT Android app; Chrome is the controlled browser. This avoids trying to read GPT output and operate a website in the same Chrome tab at once.
 - Accessibility trees vary by app and website. Some pages, controls, custom canvases, and virtualized content may not expose usable text or clickable nodes.
 - The phone must remain unlocked; Android may pause background accessibility activity or ChatGPT may change its UI.
 - The bridge is a prototype and needs real-device testing. Automatic message submission may need adjustment for the installed ChatGPT app version.
-- NEXORA blocks common consequential labels (post, send, submit, delete, pay, purchase, confirm, transfer, share). This is a basic safeguard, not a complete safety system. Never use it for passwords, OTPs, banking credentials, or other sensitive data.
+- NEXORA conservatively blocks consequential click labels (including buy/order/checkout/cart/payment, post/send/submit, delete/share, transfer, booking and subscription terms), refuses password fields, strips the executable command marker from webpage text before returning it, and requires a per-session token. These are defense-in-depth safeguards, not a complete security boundary. Never use it for passwords, OTPs, banking credentials, or other sensitive data.
 - This is not a direct ChatGPT platform API or official agent integration. It uses the ChatGPT app's visible accessibility interface.
 
 ## Legacy cloud relay
