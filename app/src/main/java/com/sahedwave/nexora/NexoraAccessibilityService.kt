@@ -435,7 +435,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                         lastSendDiagnostic = "FAIL: app changed after gesture; no retry performed."
                         return@postDelayed
                     }
-                    val remaining = findEditable(after)?.text?.toString().orEmpty()
+                    val remaining = editableText(findEditable(after))
                     lastSendDiagnostic = if (remaining.isBlank()) {
                         pendingSendMessage = null
                         "OK: calibrated Send gesture completed and composer cleared."
@@ -466,6 +466,7 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun sendChatGPTMessage(message: String): Boolean {
         lastSendDiagnostic = "send attempt: messageChars=${message.length}"
+        pendingManualCalibration = false
         val root = rootInActiveWindow ?: run {
             lastSendDiagnostic = "FAIL: active accessibility window is null."
             return false
@@ -518,6 +519,7 @@ class NexoraAccessibilityService : AccessibilityService() {
                 val clicked = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 lastSendDiagnostic = if (clicked) "OK: clicked Send node label='$label' id='$id'." else
                     "FAIL: Send node found but ACTION_CLICK=false; label='$label' id='$id'."
+                if (clicked) pendingSendMessage = null
                 return@postDelayed
             }
             if (calibrationPrefs.contains("send_calibrated") &&
