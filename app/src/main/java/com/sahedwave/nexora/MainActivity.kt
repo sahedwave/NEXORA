@@ -46,6 +46,7 @@ class MainActivity : Activity() {
         }
         btn("Stop ChatGPT listener") {
             NexoraAccessibilityService.instance?.stopChatGPTListener()
+            getSharedPreferences("nexora", MODE_PRIVATE).edit().putBoolean("chat_listener_armed", false).apply()
             show("ChatGPT listener stopped.")
         }
         btn("Reset ChatGPT session") {
