@@ -414,6 +414,7 @@ class NexoraAccessibilityService : AccessibilityService() {
             pendingSendMessage = null
             val feedbackId = pendingFeedbackId
             if (feedbackId != null) markFeedbackDelivered(feedbackId)
+            finishPendingSend(true)
         }, 650)
     }
 
