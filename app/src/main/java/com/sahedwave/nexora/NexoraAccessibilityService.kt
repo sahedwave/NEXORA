@@ -20,6 +20,15 @@ class NexoraAccessibilityService : AccessibilityService() {
     @Volatile var lastSendDiagnostic = "No send attempt yet."
         private set
     private val processed = LinkedHashSet<String>()
+    private val executionLog = mutableListOf<String>()
+    @Volatile private var pendingFeedbackId: String? = null
+    @Volatile private var pendingFeedbackText: String? = null
+    @Volatile var lastCommandId = "—"
+        private set
+    @Volatile var lastCommandState = "IDLE"
+        private set
+    @Volatile var lastFeedbackState = "No feedback pending."
+        private set
     @Volatile private var pendingManualCalibration = false
     @Volatile private var pendingSendMessage: String? = null
     private val composerBoundsAtInsert = Rect()
@@ -43,9 +52,15 @@ class NexoraAccessibilityService : AccessibilityService() {
                 handler.removeCallbacks(captureChrome)
                 handler.postDelayed(captureChrome, 350)
             }
-            CHATGPT_PACKAGE -> if (bridgeEnabled) {
-                handler.removeCallbacks(inspectGPT)
-                handler.postDelayed(inspectGPT, 700)
+            CHATGPT_PACKAGE -> {
+                if (pendingFeedbackId != null) {
+                    handler.removeCallbacks(verifyFeedbackDelivery)
+                    handler.postDelayed(verifyFeedbackDelivery, 600)
+                }
+                if (bridgeEnabled) {
+                    handler.removeCallbacks(inspectGPT)
+                    handler.postDelayed(inspectGPT, 700)
+                }
             }
         }
     }
@@ -64,7 +79,11 @@ class NexoraAccessibilityService : AccessibilityService() {
         processed.add(cmd.id)
         while (processed.size > 100) processed.remove(processed.first())
         commandInFlight = true
-        lastBridgeStatus = "Received GPT command: ${cmd.action}"
+        lastCommandId = cmd.id
+        lastCommandState = "ACTION_STARTED"
+        lastFeedbackState = "Waiting for Chrome result."
+        recordDiagnostic("[${cmd.id}] ACTION_STARTED: ${cmd.action} ${cmd.value.take(180)}")
+        lastBridgeStatus = "[${cmd.id}] ACTION_STARTED: ${cmd.action}"
         runChromeCommand(cmd)
     }
 
@@ -116,6 +135,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         commandInFlight = false
         handler.removeCallbacks(inspectGPT)
         lastBridgeStatus = "GPT bridge stopped."
+        recordDiagnostic("Bridge stopped by user.")
     }
 
     private fun runChromeCommand(c: Command) {
@@ -170,8 +190,16 @@ class NexoraAccessibilityService : AccessibilityService() {
                 .put("browser", "Chrome").put("page", page.take(9000)).toString() +
                 "\nContinue from this browser state. If another action is needed, emit one new NEXORA_RESULT command. If complete, explain normally without a command."
             val sent = sendChatGPTMessage(feedback)
-            lastBridgeStatus = if (sent) "Feedback sent to the same ChatGPT conversation." else "Could not send feedback; open ChatGPT and check the conversation."
-            commandInFlight = false
+            if (sent) {
+                lastFeedbackState = "FEEDBACK_SUBMISSION_PENDING (5-second verification)"
+                recordDiagnostic("[${c.id}] Feedback entered; waiting up to 5 seconds for composer-clear confirmation.")
+            } else {
+                lastFeedbackState = "FEEDBACK_NOT_SENT: ${lastSendDiagnostic}"
+                recordDiagnostic("[${c.id}] FEEDBACK_NOT_SENT: ${lastSendDiagnostic}")
+            }
+            lastBridgeStatus = "[${c.id}] ${lastFeedbackState}"
+            scheduleFeedbackTimeout(c.id)
+            if (!sent && pendingManualCalibration.not()) commandInFlight = false
         }, 1400)
     }
 
@@ -260,6 +288,8 @@ class NexoraAccessibilityService : AccessibilityService() {
             lastSendDiagnostic = "CALIBRATED: manual Send tap verified; saved composer-relative offset (${calibratedOffsetX}px, ${calibratedOffsetY}px)."
             pendingManualCalibration = false
             pendingSendMessage = null
+            val feedbackId = pendingFeedbackId
+            if (feedbackId != null) markFeedbackDelivered(feedbackId)
         }, 650)
     }
 
