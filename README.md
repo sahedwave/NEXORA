@@ -19,16 +19,16 @@ NEXORA is an Android Accessibility Service that connects the official ChatGPT An
 GPT emits one command per response, for example:
 NEXORA_RESULT: {"id":"task-001","session":"<session-token-from-bridge-setup>","action":"open_url","value":"https://example.com"}
 
-Supported actions: open_url, click_text, type_text, scroll (up/down), back, inspect.
+Supported actions: open_url (origin homepage only; paths and query strings are rejected), click_text (exact visible child label, with consequential ancestor checks), type_text (focused non-sensitive field only), press_enter (clearly identified search field only), scroll (uses visible scrollable nodes), back, inspect.
 
-After execution, NEXORA reports ACTION_STARTED and ACTION_SUCCESS/ACTION_FAILED locally, then attempts to send NEXORA_FEEDBACK with Chrome accessibility text. Feedback delivery is tracked separately and times out without an automatic resend. Commands must carry the random session token supplied during bridge setup. The service also persists processed command IDs across service restarts.
+After execution, NEXORA reports ACTION_STARTED and ACTION_SUCCESS/ACTION_FAILED locally, then attempts to send NEXORA_FEEDBACK with Chrome accessibility text. Feedback delivery is tracked separately and times out without an automatic resend. Commands must carry the random session token supplied during bridge setup. Processed command IDs are scoped to the current bridge session and reset when a new session starts. Command detection traverses the full accessibility text separately from the shorter page summary.
 
 ## Important limitations
 - The GPT interface is currently the ChatGPT Android app; Chrome is the controlled browser. This avoids trying to read GPT output and operate a website in the same Chrome tab at once.
 - Accessibility trees vary by app and website. Some pages, controls, custom canvases, and virtualized content may not expose usable text or clickable nodes.
 - The phone must remain unlocked; Android may pause background accessibility activity or ChatGPT may change its UI.
 - The bridge is a prototype and needs real-device testing. Automatic message submission may need adjustment for the installed ChatGPT app version.
-- NEXORA conservatively blocks consequential click labels (including buy/order/checkout/cart/payment, post/send/submit, delete/share, transfer, booking and subscription terms), refuses password fields, strips the executable command marker from webpage text before returning it, and requires a per-session token. These are defense-in-depth safeguards, not a complete security boundary. Never use it for passwords, OTPs, banking credentials, or other sensitive data.
+- NEXORA checks exact child labels and consequential ancestor labels, including common action terms in several languages; unlabeled icon-only controls cannot be targeted by text. It refuses fields identified as passwords, OTPs, card details, PINs, or credentials, and only permits Enter in clearly identified search fields. Direct URL navigation is restricted to an origin homepage because arbitrary paths and query strings may trigger state-changing GET endpoints.\n- These safeguards are heuristic defense-in-depth, not a complete security boundary. Websites can use unknown languages, misleading accessibility labels, or unexpected behavior. A homepage request can also have server-side effects. Never use NEXORA for passwords, OTPs, banking credentials, payments, or other sensitive or consequential actions; perform final consequential actions manually.
 - This is not a direct ChatGPT platform API or official agent integration. It uses the ChatGPT app's visible accessibility interface.
 
 ## Legacy cloud relay
