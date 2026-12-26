@@ -35,6 +35,11 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
         setStatus("ChatGPT listener stopped.")
     }
 
+    fun shutdown() {
+        stop()
+        worker.shutdownNow()
+    }
+
     fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (!armed || event.source?.isEditable == true) return
         handler.removeCallbacks(scanRunnable)
@@ -88,7 +93,7 @@ class ChatGPTCommandListener(private val service: NexoraAccessibilityService) {
                 "click_text" -> {
                     val label = value.trim()
                     require(label.isNotBlank()) { "Click label is empty." }
-                    val blocked = listOf("purchase", "order", "checkout", "buy", "subscribe", "transfer", "pay", "post", "send", "submit", "delete", "share", "confirm")
+                    val blocked = listOf("purchase", "order", "place order", "checkout", "buy", "subscribe", "transfer", "pay", "post", "send", "submit", "delete", "share", "confirm")
                     require(blocked.none { label.equals(it, true) || label.startsWith("$it ", true) }) {
                         "Blocked consequential control. Please perform it manually."
                     }
