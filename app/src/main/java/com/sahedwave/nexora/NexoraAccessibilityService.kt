@@ -297,6 +297,7 @@ class NexoraAccessibilityService : AccessibilityService() {
 
     private fun markFeedbackDelivered(id: String) {
         if (pendingFeedbackId != id) return
+        handler.removeCallbacks(verifyFeedbackDelivery)
         lastFeedbackState = "FEEDBACK_DELIVERED"
         lastBridgeStatus = "[$id] FEEDBACK_DELIVERED: ChatGPT composer cleared."
         recordDiagnostic("[$id] FEEDBACK_DELIVERED: composer cleared in ChatGPT.")
@@ -310,17 +311,17 @@ class NexoraAccessibilityService : AccessibilityService() {
         val id = pendingFeedbackId ?: return@Runnable
         val root = rootInActiveWindow ?: return@Runnable
         if (root.packageName?.toString() != CHATGPT_PACKAGE) return@Runnable
-        val composer = editableText(findEditable(root))
-        if (pendingFeedbackSendAttempted && composer.isBlank()) markFeedbackDelivered(id)
+        val composerField = findEditable(root)
+        if (pendingFeedbackSendAttempted && composerField != null && composerField.isVisibleToUser && editableText(composerField).isBlank()) markFeedbackDelivered(id)
     }
 
     private fun scheduleFeedbackTimeout(id: String) {
         handler.postDelayed({
             if (pendingFeedbackId != id) return@postDelayed
             val root = rootInActiveWindow
-            val composer = if (root != null && root.packageName?.toString() == CHATGPT_PACKAGE)
-                editableText(findEditable(root)) else null
-            if (pendingFeedbackSendAttempted && composer != null && composer.isBlank()) {
+            val composerField = if (root?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(root) else null
+            val composer = composerField?.let { editableText(it) }
+            if (pendingFeedbackSendAttempted && composerField != null && composer != null && composer.isBlank()) {
                 markFeedbackDelivered(id)
             } else {
                 lastFeedbackState = "FEEDBACK_TIMEOUT: no composer-clear confirmation within 5 seconds."
@@ -411,6 +412,16 @@ class NexoraAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun isSendAreaTap(clicked: Rect): Boolean {
+        if (pendingCalibrationComposerBounds.isEmpty) return false
+        val composer = pendingCalibrationComposerBounds
+        val centerX = clicked.centerX()
+        val centerY = clicked.centerY()
+        val rightZone = composer.left + (composer.width() * 0.65f).toInt()
+        val topZone = composer.top + (composer.height() * 0.35f).toInt()
+        return centerX in rightZone..composer.right && centerY in topZone..composer.bottom
+    }
+
     private fun captureManualSendCalibration(event: AccessibilityEvent) {
         if (pendingFeedbackId != null) pendingFeedbackSendAttempted = true
         val source = event.source
@@ -422,7 +433,7 @@ class NexoraAccessibilityService : AccessibilityService() {
         }
         val clicked = Rect()
         source.getBoundsInScreen(clicked)
-        if (clicked.isEmpty || pendingSendMessage == null) {
+        if (clicked.isEmpty || pendingSendMessage == null || !isSendAreaTap(clicked)) {
             lastSendDiagnostic = "FAIL: manual Send tap could not be identified."
             pendingManualCalibration = false
             finishPendingSend(false)
@@ -430,7 +441,9 @@ class NexoraAccessibilityService : AccessibilityService() {
         }
         val buttonCenterX = clicked.centerX()
         val buttonCenterY = clicked.centerY()
+        val calibrationGeneration = bridgeGeneration
         handler.postDelayed({
+            if (!bridgeEnabled || calibrationGeneration != bridgeGeneration || !pendingManualCalibration) return@postDelayed
             val root = rootInActiveWindow
             if (root?.packageName?.toString() != CHATGPT_PACKAGE) {
                 lastSendDiagnostic = "Calibration not saved: ChatGPT is no longer foreground."
@@ -438,8 +451,8 @@ class NexoraAccessibilityService : AccessibilityService() {
                 finishPendingSend(false)
                 return@postDelayed
             }
-            val remaining = editableText(findEditable(root))
-            if (remaining.isNotBlank()) {
+            val remainingField = findEditable(root)
+            if (remainingField == null || editableText(remainingField).isNotBlank()) {
                 lastSendDiagnostic = "Calibration not saved: composer still contains text; no retry performed."
                 pendingManualCalibration = false
                 finishPendingSend(false)
@@ -465,7 +478,10 @@ class NexoraAccessibilityService : AccessibilityService() {
             pendingManualCalibration = false
             pendingSendMessage = null
             val feedbackId = pendingFeedbackId
-            if (feedbackId != null) markFeedbackDelivered(feedbackId)
+            if (feedbackId != null) {
+                pendingFeedbackSendAttempted = true
+                markFeedbackDelivered(feedbackId)
+            }
             finishPendingSend(true)
         }, 650)
     }
@@ -514,8 +530,8 @@ class NexoraAccessibilityService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 handler.postDelayed({
                     val after = rootInActiveWindow
-                    val cleared = after != null && after.packageName?.toString() == CHATGPT_PACKAGE &&
-                        editableText(findEditable(after)).isBlank()
+                    val afterField = if (after?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(after) else null
+                    val cleared = afterField != null && afterField.isVisibleToUser && editableText(afterField).isBlank()
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: calibrated Send gesture completed and composer cleared."
@@ -616,8 +632,8 @@ class NexoraAccessibilityService : AccessibilityService() {
                 lastSendDiagnostic = "Send node clicked; verifying composer clear."
                 handler.postDelayed({
                     val after = rootInActiveWindow
-                    val cleared = after?.packageName?.toString() == CHATGPT_PACKAGE &&
-                        editableText(findEditable(after)).isBlank()
+                    val afterField = if (after?.packageName?.toString() == CHATGPT_PACKAGE) findEditable(after) else null
+                    val cleared = afterField != null && afterField.isVisibleToUser && editableText(afterField).isBlank()
                     if (cleared) {
                         pendingSendMessage = null
                         lastSendDiagnostic = "OK: Send node clicked and composer cleared."
@@ -635,7 +651,16 @@ class NexoraAccessibilityService : AccessibilityService() {
                 return@postDelayed
             }
             pendingManualCalibration = true
-            lastSendDiagnostic = "WAITING: text inserted. Tap Send manually once to calibrate; send result is pending manual verification. Controls: ${describeClickableNodes(fresh)}"
+            lastSendDiagnostic = "WAITING: text inserted. Tap the Send control in the composer within 30 seconds to calibrate."
+            val calibrationGeneration = bridgeGeneration
+            handler.postDelayed({
+                if (calibrationGeneration == bridgeGeneration && pendingManualCalibration) {
+                    pendingManualCalibration = false
+                    pendingSendMessage = null
+                    lastSendDiagnostic = "TIMEOUT: no verified Send tap within 30 seconds; no retry performed."
+                    finishPendingSend(false)
+                }
+            }, 30_000)
         }, 500)
     }
 
