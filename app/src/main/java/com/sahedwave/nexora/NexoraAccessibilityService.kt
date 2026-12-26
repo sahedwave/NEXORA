@@ -387,22 +387,26 @@ class NexoraAccessibilityService : AccessibilityService() {
             if (root?.packageName?.toString() != CHATGPT_PACKAGE) {
                 lastSendDiagnostic = "Calibration not saved: ChatGPT is no longer foreground."
                 pendingManualCalibration = false
+                finishPendingSend(false)
                 return@postDelayed
             }
             val remaining = editableText(findEditable(root))
             if (remaining.isNotBlank()) {
                 lastSendDiagnostic = "Calibration not saved: composer still contains text; no retry performed."
                 pendingManualCalibration = false
+                finishPendingSend(false)
                 return@postDelayed
             }
             if (composerBoundsAtInsert.isEmpty) {
                 lastSendDiagnostic = "Calibration not saved: composer bounds unavailable."
                 pendingManualCalibration = false
+                finishPendingSend(false)
                 return@postDelayed
             }
             if (!calibrationReady || pendingCalibrationComposerBounds.isEmpty) {
                 lastSendDiagnostic = "Calibration not saved: post-layout composer bounds unavailable."
                 pendingManualCalibration = false
+                finishPendingSend(false)
                 return@postDelayed
             }
             calibratedOffsetX = pendingCalibrationComposerBounds.right - buttonCenterX
