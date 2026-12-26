@@ -7,6 +7,9 @@ import android.os.Looper
 import java.util.UUID
 import android.graphics.Rect
 import android.graphics.Path
+import android.util.JsonReader
+import android.util.JsonToken
+import java.io.StringReader
 import android.accessibilityservice.GestureDescription
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -115,11 +118,26 @@ class NexoraAccessibilityService : AccessibilityService() {
         }
         if (end < 0) return null
         return try {
-            val raw = text.substring(open, end + 1)
-            if (!raw.trimStart().startsWith("{\"id\"") || !raw.contains("\"session\"") ||
-                !raw.contains("\"action\"") || !raw.contains("\"value\"") || raw.contains("'")) return null
-            val j = JSONObject(raw)
-            Command(j.optString("id"), j.optString("action").lowercase(), j.optString("value"), j.optString("session"))
+            val reader = JsonReader(StringReader(text.substring(open, end + 1)))
+            reader.isLenient = false
+            var id: String? = null
+            var session: String? = null
+            var action: String? = null
+            var value: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "id" -> { if (id != null || reader.peek() != JsonToken.STRING) return null; id = reader.nextString() }
+                    "session" -> { if (session != null || reader.peek() != JsonToken.STRING) return null; session = reader.nextString() }
+                    "action" -> { if (action != null || reader.peek() != JsonToken.STRING) return null; action = reader.nextString() }
+                    "value" -> { if (value != null || reader.peek() != JsonToken.STRING) return null; value = reader.nextString() }
+                    else -> return null
+                }
+            }
+            reader.endObject()
+            if (reader.peek() != JsonToken.END_DOCUMENT || id.isNullOrBlank() ||
+                session.isNullOrBlank() || action.isNullOrBlank() || value == null) return null
+            Command(id!!, action!!.lowercase(), value!!, session!!)
         } catch (_: Exception) { null }
     }
 
