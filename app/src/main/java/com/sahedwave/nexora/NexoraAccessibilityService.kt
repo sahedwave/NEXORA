@@ -398,15 +398,24 @@ class NexoraAccessibilityService : AccessibilityService() {
     }
 
     private fun isSensitiveField(node: AccessibilityNodeInfo): Boolean {
-        if (node.isPassword) return true
-        val labels = listOf(node.text?.toString(), node.contentDescription?.toString(), node.hintText?.toString(),
-            node.viewIdResourceName).filterNot { it.isNullOrBlank() }.joinToString(" ").lowercase()
+        val labels = StringBuilder()
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current.isPassword) return true
+            listOf(current.text?.toString(), current.contentDescription?.toString(), current.hintText?.toString(),
+                current.viewIdResourceName).filterNot { it.isNullOrBlank() }
+                .forEach { labels.append(it).append(' ') }
+            current = current.parent
+            depth++
+        }
+        val searchable = labels.toString().lowercase()
         val terms = listOf("password", "passcode", "otp", "one time", "one-time", "verification code",
             "security code", "authentication code", "auth code", "2fa", "mfa", "card number",
             "credit card", "debit card", "cvv", "cvc", "expiry", "expiration", "bank account",
             "account number", "routing number", "pin", "recovery code", "পাসওয়ার্ড", "ওটিপি",
             "যাচাইকরণ কোড", "কার্ড নম্বর", "সিভিভি", "পিন")
-        return terms.any { labels.contains(it) }
+        return terms.any { searchable.contains(it) }
     }
 
     private fun isSearchField(node: AccessibilityNodeInfo): Boolean {
